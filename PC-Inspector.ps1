@@ -1,4 +1,4 @@
-# PC Inspector - local, read-only Windows diagnostics
+﻿# PC Inspector - local, read-only Windows diagnostics
 # Compatible with Windows PowerShell 5.1 and PowerShell 7 on Windows.
 # No changes are made to system settings, processes, files, or accounts.
 
@@ -9,6 +9,25 @@ Add-Type -AssemblyName System.Drawing
 $script:AppTitle = "PC Inspector"
 $script:SignatureCache = @{}
 $script:LastRefresh = $null
+
+function Test-IsAdministrator {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
+
+function Get-ProcessContext {
+    param([string]$Name, [int]$ProcessId, [string]$Path)
+    if ($ProcessId -eq 0 -or $ProcessId -eq 4 -or $Name -eq "System") { return "Núcleo do Windows" }
+    $core = @("smss.exe","csrss.exe","wininit.exe","winlogon.exe","services.exe","lsass.exe","lsm.exe","fontdrvhost.exe","registry")
+    if ($core -contains $Name.ToLowerInvariant()) { return "Componente central do Windows" }
+    if ($Name -ieq "svchost.exe") { return "Host de serviços do Windows" }
+    if ($Path -match '^[A-Za-z]:\\Windows\\') { return "Executável localizado na pasta do Windows" }
+    if ($Path) { return "Caminho disponível; origem precisa ser avaliada" }
+    return "Origem não confirmada (caminho indisponível)"
+}
 
 function Get-SafeValue {
     param([scriptblock]$Action, $Default = "Indisponível")
@@ -31,7 +50,7 @@ function Get-ProcessInventory {
             }
         }
 
-        $signature = "Caminho não acessível"
+        $signature = "Não consultada (caminho indisponível)"
         if ($path) {
             if (-not $script:SignatureCache.ContainsKey($path)) {
                 try {
@@ -51,8 +70,9 @@ function Get-ProcessInventory {
             Processo = $p.Name
             PID = $p.ProcessId
             "Uso de memória (MB)" = if ($p.WorkingSetSize) { [math]::Round($p.WorkingSetSize / 1MB, 1) } else { 0 }
+            Contexto = Get-ProcessContext -Name $p.Name -ProcessId $p.ProcessId -Path $path
             Assinatura = $signature
-            Caminho = $path
+            Caminho = if ($path) { $path } else { "Caminho não acessível" }
         }
     })
     return $items | Sort-Object Processo
@@ -244,7 +264,7 @@ $header.Controls.Add($subheading)
 
 $headerActions = [System.Windows.Forms.FlowLayoutPanel]::new()
 $headerActions.Dock = "Right"
-$headerActions.Width = 270
+$headerActions.Width = 410
 $headerActions.Height = 82
 $headerActions.FlowDirection = "RightToLeft"
 $headerActions.WrapContents = $false
@@ -262,6 +282,16 @@ $refreshAll.FlatAppearance.BorderSize = 0
 [void]$headerActions.Controls.Add($refreshAll)
 
 $copyTab = [System.Windows.Forms.Button]::new()
+$adminButton = [System.Windows.Forms.Button]::new()
+$adminButton.Text = "Executar como admin"
+$adminButton.Size = [System.Drawing.Size]::new(138,34)
+$adminButton.Margin = [System.Windows.Forms.Padding]::new(0,0,5,0)
+$adminButton.BackColor = [System.Drawing.Color]::FromArgb(105,90,135)
+$adminButton.ForeColor = [System.Drawing.Color]::White
+$adminButton.FlatStyle = "Flat"
+$adminButton.FlatAppearance.BorderSize = 0
+[void]$headerActions.Controls.Add($adminButton)
+
 $copyTab.Text = "Copiar aba"
 $copyTab.Size = [System.Drawing.Size]::new(118,34)
 $copyTab.Margin = [System.Windows.Forms.Padding]::new(0,0,5,0)
@@ -413,8 +443,9 @@ function Update-Overview {
     # files in user-writable folders are common and must never be called malware.
     $processTable = $gridProcesses.DataSource
     if ($null -ne $processTable -and $processTable -is [System.Data.DataTable]) {
-        $unsigned = @($processTable.Rows | Where-Object { $_["Assinatura"] -eq "Não assinado" })
+        $unsigned = @($processTable.Rows | Where-Object { $_["Assinatura"] -eq "Não assinado" -and $_["Caminho"] -ne "Caminho não acessível" })
         $unusualPath = @($processTable.Rows | Where-Object { $_["Caminho"] -match '\\(Temp|Downloads)\\' })
+        $unknownPath = @($processTable.Rows | Where-Object { $_["Caminho"] -eq "Caminho não acessível" })
         $checksAvailable++
         if ($unsigned.Count -eq 0 -and $unusualPath.Count -eq 0) {
             $checksOk++
@@ -428,6 +459,9 @@ function Update-Overview {
                 $attentionCount++
                 $findings.Add("ATENÇÃO | $($unusualPath.Count) processo(s) estão em Temp ou Downloads. A localização merece conferência, mas não indica malware por si só.")
             }
+        }
+        if ($unknownPath.Count -gt 0) {
+            $findings.Add("INFORMAÇÃO | O caminho de $($unknownPath.Count) processo(s) não pôde ser consultado. Isso pode ocorrer com processos protegidos ou por limitações de permissão; eles não foram tratados como suspeitos nem como arquivos sem assinatura.")
         }
     } else {
         $findings.Add("INFORMAÇÃO | A análise simples de processos não ficou disponível. Atualize a coleta para incluir esse resultado.")
@@ -514,6 +548,22 @@ function Refresh-All {
 }
 
 $copyTab.Add_Click({ Copy-CurrentTab })
+$adminButton.Add_Click({
+    if (Test-IsAdministrator) {
+        $statusLabel.Text = "O PC Inspector já está sendo executado como administrador."
+        return
+    }
+    try {
+        $hostExe = (Get-Process -Id $PID -ErrorAction Stop).Path
+        $scriptPath = $PSCommandPath
+        if (-not $hostExe -or -not $scriptPath) { throw "Não foi possível localizar o PowerShell ou o arquivo do programa." }
+        $arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "' + $scriptPath + '"'
+        Start-Process -FilePath $hostExe -ArgumentList $arguments -Verb RunAs -ErrorAction Stop
+        $statusLabel.Text = "Solicitação de nova janela com privilégios de administrador enviada."
+    } catch {
+        $statusLabel.Text = "A elevação não foi iniciada: $($_.Exception.Message)"
+    }
+})
 $refreshAll.Add_Click({ Refresh-All })
 $form.Add_Shown({ Refresh-All })
 [void]$form.ShowDialog()
