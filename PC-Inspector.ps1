@@ -119,20 +119,225 @@ function Get-UserInventory {
     return $rows
 }
 
+function Resolve-StartupExecutable {
+    param([string]$Command)
+
+    if ([string]::IsNullOrWhiteSpace($Command)) { return "" }
+    $expanded = [Environment]::ExpandEnvironmentVariables($Command.Trim())
+    $candidate = ""
+
+    # Startup entries may point to a shortcut. Read its target without launching it.
+    if ($expanded -match '^(?:"([^"]+\.lnk)"|(\S+\.lnk))') {
+        $shortcut = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+            try {
+                $shell = New-Object -ComObject WScript.Shell
+                $link = $shell.CreateShortcut($shortcut)
+                $candidate = [string]$link.TargetPath
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+            } catch { }
+        }
+    }
+
+    if (-not $candidate) {
+        if ($expanded -match '^\s*"([^"]+)"') {
+            $candidate = $Matches[1]
+        } elseif ($expanded -match '^\s*(.+?\.exe)(?:\s|$)') {
+            $candidate = $Matches[1].Trim('"')
+        } elseif ($expanded -match '^\s*(.+?\.com)(?:\s|$)') {
+            $candidate = $Matches[1].Trim('"')
+        } else {
+            $candidate = ($expanded -split '\s+', 2)[0].Trim('"')
+        }
+    }
+
+    $candidate = [Environment]::ExpandEnvironmentVariables($candidate.Trim())
+    if (-not $candidate) { return "" }
+
+    try {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return (Get-Item -LiteralPath $candidate -ErrorAction Stop).FullName
+        }
+    } catch { }
+
+    # Resolve bare executable names against the local command search path only.
+    if (-not [System.IO.Path]::IsPathRooted($candidate)) {
+        try {
+            $resolved = Get-Command -Name $candidate -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            if ($resolved -and $resolved.Source) { return [string]$resolved.Source }
+        } catch { }
+    }
+    return $candidate
+}
+
+function Get-StartupFileAssessment {
+    param([string]$Executable, [string]$EntryName, [string]$TaskPath = "")
+
+    $exists = $false
+    $manufacturer = "Não identificado"
+    $signature = "Não verificada"
+    $context = "Origem não confirmada"
+    $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
+
+    if ($TaskPath -like "\Microsoft\Windows\*") {
+        $context = "Tarefa do Windows"
+    } elseif ($EntryName -match '(?i)ollama' -or $Executable -match '(?i)\\Ollama\\') {
+        $context = "Aplicativo conhecido: Ollama"
+    } elseif ($Executable -match '^[A-Za-z]:\\Windows\\') {
+        $context = "Executável na pasta do Windows"
+    } elseif ($Executable -match '^[A-Za-z]:\\Program Files(?: \(x86\))?\\') {
+        $context = "Aplicativo instalado"
+    }
+
+    if ($Executable -and (Test-Path -LiteralPath $Executable -PathType Leaf)) {
+        $exists = $true
+        try {
+            $file = Get-Item -LiteralPath $Executable -ErrorAction Stop
+            if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
+        } catch { }
+
+        if (-not $script:SignatureCache.ContainsKey($Executable)) {
+            try {
+                $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
+                $publisher = ""
+                if ($sig.SignerCertificate) {
+                    $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+                }
+                $script:SignatureCache[$Executable] = [pscustomobject]@{
+                    Status = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
+                    Publisher = $publisher
+                }
+            } catch {
+                $script:SignatureCache[$Executable] = [pscustomobject]@{Status="Não verificada";Publisher=""}
+            }
+        }
+        $cached = $script:SignatureCache[$Executable]
+        $signature = [string]$cached.Status
+        if ($cached.Publisher) { $manufacturer = [string]$cached.Publisher }
+    } elseif ($Executable) {
+        $signature = "Arquivo não localizado"
+        if ($context -eq "Origem não confirmada") { $context = "Caminho não resolvido" }
+    } else {
+        $signature = "Executável não identificado"
+    }
+
+    if (-not $exists -and $context -eq "Aplicativo conhecido: Ollama") {
+        $context = "Aplicativo conhecido: Ollama (caminho não resolvido)"
+    }
+
+    return [pscustomobject]@{
+        Executável = $displayPath
+        Fabricante = $manufacturer
+        Assinatura = $signature
+        Contexto = $context
+    }
+}
+
+function Format-StartupTaskTrigger {
+    param($Triggers)
+    $descriptions = @()
+    foreach ($trigger in @($Triggers)) {
+        if ($null -eq $trigger) { continue }
+        $type = $trigger.CimClass.CimClassName
+        switch -Regex ($type) {
+            "BootTrigger" { $descriptions += "Inicialização do sistema"; break }
+            "LogonTrigger" { $descriptions += "Logon do usuário"; break }
+            "DailyTrigger" { $descriptions += "Diariamente"; break }
+            "WeeklyTrigger" { $descriptions += "Semanalmente"; break }
+            "MonthlyTrigger" { $descriptions += "Mensalmente"; break }
+            "IdleTrigger" { $descriptions += "Quando o sistema fica ocioso"; break }
+            "EventTrigger" { $descriptions += "Evento do sistema"; break }
+            "TimeTrigger" { $descriptions += "Agendada por horário"; break }
+            default { $descriptions += "Gatilho: $($type -replace 'MSFT_Task','' -replace 'Trigger','')" }
+        }
+    }
+    if ($descriptions.Count -eq 0) { return "Não informado" }
+    return (($descriptions | Select-Object -Unique) -join "; ")
+}
+
 function Get-StartupInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
         Get-CimInstance Win32_StartupCommand -ErrorAction Stop | ForEach-Object {
-            $rows.Add([pscustomobject]@{Nome=$_.Name; Usuário=$_.User; Local=$_.Location; Comando=$_.Command})
+            $entry = $_
+            $command = [string]$entry.Command
+            $executable = Resolve-StartupExecutable -Command $command
+            $assessment = Get-StartupFileAssessment -Executable $executable -EntryName ([string]$entry.Name)
+            $rows.Add([pscustomobject]@{
+                Tipo = "Programa de inicialização"
+                Nome = [string]$entry.Name
+                Usuário = [string]$entry.User
+                Estado = "Registrado para iniciar"
+                Gatilho = "Logon/inicialização"
+                Fabricante = $assessment.Fabricante
+                Assinatura = $assessment.Assinatura
+                Executável = $assessment.Executável
+                Contexto = $assessment.Contexto
+                Detalhes = $command
+            })
         }
-    } catch { }
+    } catch {
+        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
+    }
+
     try {
         Get-ScheduledTask -ErrorAction Stop | ForEach-Object {
             $task = $_
             $state = [string]$task.State
-            $rows.Add([pscustomobject]@{Nome=$task.TaskName;Usuário=$task.TaskPath;Local="Tarefa agendada ($state)";Comando=($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join " | "})
+            $stateLabel = switch ($state) {
+                "Ready" { "Habilitada/pronta" }
+                "Disabled" { "Desativada" }
+                "Running" { "Em execução no momento da coleta" }
+                "Queued" { "Na fila" }
+                default { $state }
+            }
+            $actions = @($task.Actions)
+            $actionDetails = @()
+            $executables = @()
+            $assessments = @()
+            foreach ($action in $actions) {
+                $execute = [string]$action.Execute
+                $arguments = [string]$action.Arguments
+                if ($execute) {
+                    $resolved = Resolve-StartupExecutable -Command $execute
+                    $executables += $resolved
+                    $assessments += (Get-StartupFileAssessment -Executable $resolved -EntryName $task.TaskName -TaskPath $task.TaskPath)
+                }
+                $actionDetails += (($execute + " " + $arguments).Trim())
+            }
+
+            $firstAssessment = $assessments | Select-Object -First 1
+            if ($firstAssessment) {
+                $manufacturer = $firstAssessment.Fabricante
+                $signature = $firstAssessment.Assinatura
+                $context = $firstAssessment.Contexto
+                if ($assessments.Count -gt 1) {
+                    $signature = (($assessments | ForEach-Object { $_.Assinatura } | Select-Object -Unique) -join "; ")
+                    $manufacturer = (($assessments | ForEach-Object { $_.Fabricante } | Select-Object -Unique) -join "; ")
+                }
+            } else {
+                $manufacturer = if ($task.TaskPath -like "\Microsoft\Windows\*") { "Microsoft/Windows" } else { "Não identificado" }
+                $signature = "Ação interna ou sem executável"
+                $context = if ($task.TaskPath -like "\Microsoft\Windows\*") { "Tarefa do Windows" } else { "Ação não executável ou não identificada" }
+            }
+
+            $principal = [string]$task.Principal.UserId
+            $rows.Add([pscustomobject]@{
+                Tipo = "Tarefa agendada"
+                Nome = [string]$task.TaskName
+                Usuário = $principal
+                Estado = $stateLabel
+                Gatilho = Format-StartupTaskTrigger -Triggers $task.Triggers
+                Fabricante = $manufacturer
+                Assinatura = $signature
+                Executável = if ($executables.Count) { ($executables | Select-Object -Unique) -join " | " } else { "—" }
+                Contexto = $context
+                Detalhes = ($actionDetails -join " | ")
+            })
         }
-    } catch { }
+    } catch {
+        $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
+    }
     return $rows
 }
 
