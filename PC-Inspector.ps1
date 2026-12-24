@@ -198,18 +198,23 @@ function Get-StartupFileAssessment {
         } catch { }
 
         if (-not $script:StartupSignatureCache.ContainsKey($Executable)) {
-            try {
-                $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
-                $publisher = ""
-                if ($sig.SignerCertificate) {
-                    $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+            # Reuse the process inventory result when this file was already checked.
+            if ($script:SignatureCache.ContainsKey($Executable)) {
+                $script:StartupSignatureCache[$Executable] = [pscustomobject]@{Status=[string]$script:SignatureCache[$Executable];Publisher=""}
+            } else {
+                try {
+                    $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
+                    $publisher = ""
+                    if ($sig.SignerCertificate) {
+                        $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+                    }
+                    $script:StartupSignatureCache[$Executable] = [pscustomobject]@{
+                        Status = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
+                        Publisher = $publisher
+                    }
+                } catch {
+                    $script:StartupSignatureCache[$Executable] = [pscustomobject]@{Status="Não verificada";Publisher=""}
                 }
-                $script:StartupSignatureCache[$Executable] = [pscustomobject]@{
-                    Status = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
-                    Publisher = $publisher
-                }
-            } catch {
-                $script:StartupSignatureCache[$Executable] = [pscustomobject]@{Status="Não verificada";Publisher=""}
             }
         }
         $cached = $script:StartupSignatureCache[$Executable]
