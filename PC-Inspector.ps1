@@ -444,7 +444,11 @@ function Get-ServiceInventory {
                 "Continue Pending" { "Retomando" }
                 default { [string]$service.State }
             }
-            if ($executable -match '(?i)\\svchost\.exe
+            if ($executable -match '(?i)\\svchost\.exe$') { $context = "Host compartilhado de serviços do Windows" }
+
+            $rows.Add([pscustomobject]@{
+                Serviço = [string]$service.Name
+                Nome = [string]$service.DisplayName
                 Tipo = $serviceType
                 Estado = $serviceState
                 Inicialização = $startMode
