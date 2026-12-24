@@ -1089,12 +1089,12 @@ function Refresh-All {
 
 $copyTab.Add_Click({
     if ($tabs.SelectedTab -eq $tabNetwork) {
-        $copyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
-        $maskedItem = $copyMenu.Items.Add("Copiar com censura (recomendado)")
-        $plainItem = $copyMenu.Items.Add("Copiar sem censura")
+        $script:NetworkCopyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+        $maskedItem = $script:NetworkCopyMenu.Items.Add("Copiar com censura (recomendado)")
+        $plainItem = $script:NetworkCopyMenu.Items.Add("Copiar sem censura")
         $maskedItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $true })
         $plainItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $false })
-        $copyMenu.Show($copyTab, [System.Drawing.Point]::new(0, $copyTab.Height))
+        $script:NetworkCopyMenu.Show($copyTab, [System.Drawing.Point]::new(0, $copyTab.Height))
     } else {
         Copy-CurrentTab
     }
