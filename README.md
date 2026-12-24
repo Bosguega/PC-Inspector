@@ -13,6 +13,8 @@ Ferramenta local para visualizar informações básicas de diagnóstico e segura
 - **Inicialização:** comandos de inicialização e tarefas agendadas.
 - **Proteção:** estado consultável do Microsoft Defender, firewall e registros de detecção.
 
+O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na Visão geral, copia também o resumo e as explicações; nas demais abas, copia os cabeçalhos e todas as linhas da tabela em formato de texto separado por tabulações. Assim, é possível colar o resultado em um chat ou editor.
+
 ## Requisitos
 
 - Windows 10 ou Windows 11.
@@ -57,9 +59,9 @@ A visão geral usa três rótulos simples:
 - **ATENÇÃO:** há uma característica que vale conferir, mas que também aparece em programas legítimos.
 - **INVESTIGAR:** uma configuração de proteção consultada parece desativada e merece confirmação no próprio Windows.
 
-Itens marcados como **INFORMAÇÃO** indicam que a consulta não estava disponível; não significam que o computador esteja protegido nem desprotegido.
+Itens marcados como **INFORMAÇÃO** indicam que a consulta não estava disponível ou que o Defender está inativo enquanto outro antivírus aparece registrado no Centro de Segurança do Windows. O registro de outro produto é uma indicação útil, mas não comprova sozinho que sua proteção esteja ativa; confirme isso no próprio antivírus.
 
-Nesta versão, a triagem automática considera somente o estado consultável do Defender, os perfis do Firewall e dois indicadores simples de processos (ausência de assinatura digital e execução a partir de Temp/Downloads). A ausência de assinatura ou a localização em uma dessas pastas não prova comportamento malicioso. Um antivírus de terceiros também pode alterar o estado apresentado pelo Defender.
+Nesta versão, a triagem automática considera somente o estado consultável do Defender, o registro de antivírus de terceiros, os perfis do Firewall e dois indicadores simples de processos (ausência de assinatura digital e execução a partir de Temp/Downloads). A ausência de assinatura ou a localização em uma dessas pastas não prova comportamento malicioso.
 
 A visão geral não faz uma avaliação profunda de conexões, tarefas agendadas ou de cada processo. Ela ajuda a apontar onde olhar, não decide se um arquivo é seguro e não executa ações corretivas.
 
