@@ -49,6 +49,20 @@ Um executável sem assinatura digital, uma conexão de rede ou uma tarefa agenda
 
 A classificação exibida é apenas orientativa. A ausência de alertas não garante que o computador esteja livre de ameaças.
 
+## Como a visão geral interpreta os resultados
+
+A visão geral usa três rótulos simples:
+
+- **NORMAL:** a verificação consultada apresentou o estado esperado.
+- **ATENÇÃO:** há uma característica que vale conferir, mas que também aparece em programas legítimos.
+- **INVESTIGAR:** uma configuração de proteção consultada parece desativada e merece confirmação no próprio Windows.
+
+Itens marcados como **INFORMAÇÃO** indicam que a consulta não estava disponível; não significam que o computador esteja protegido nem desprotegido.
+
+Nesta versão, a triagem automática considera somente o estado consultável do Defender, os perfis do Firewall e dois indicadores simples de processos (ausência de assinatura digital e execução a partir de Temp/Downloads). A ausência de assinatura ou a localização em uma dessas pastas não prova comportamento malicioso. Um antivírus de terceiros também pode alterar o estado apresentado pelo Defender.
+
+A visão geral não faz uma avaliação profunda de conexões, tarefas agendadas ou de cada processo. Ela ajuda a apontar onde olhar, não decide se um arquivo é seguro e não executa ações corretivas.
+
 ## Limitações conhecidas desta versão
 
 - A consulta de algumas informações depende dos módulos e permissões disponíveis no Windows.
