@@ -123,10 +123,11 @@ function Get-HttpSysListenerMap {
     $map = @{}
     try {
         # requestq mantém URLs, serviços e processos agrupados por fila.
+        # O prefixo ASCII evita falhas quando o netsh devolve acentos em outra página de código.
         $lines = @(& netsh.exe http show servicestate view=requestq verbose=yes 2>$null)
         $queueStarts = @()
         for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ([string]$lines[$i] -match '^\s*(?:Request queue name|Nome da fila de solicitações)\s*:') {
+            if ([string]$lines[$i] -match '(?i)^\s*(?:Request queue name|Nome da fila de solicita)') {
                 $indent = ([string]$lines[$i]).Length - ([string]$lines[$i]).TrimStart().Length
                 $queueStarts += [pscustomobject]@{ Index = $i; Indent = $indent }
             }
@@ -141,16 +142,18 @@ function Get-HttpSysListenerMap {
                     break
                 }
             }
+            if ($endIndex -le $startIndex) { continue }
             $block = @($lines[$startIndex..($endIndex - 1)] | ForEach-Object { [string]$_ })
             $ports = @()
             $serviceNames = @()
             $imagePaths = @()
             foreach ($line in $block) {
-                if ($line -match '(?i)https?://(?:\+|[^:/\s]+):(\d+)/') {
+                # HTTP.sys aceita hosts curinga '+' e '*' além de nomes/IPs.
+                if ($line -match '(?i)https?://(?:\+|\*|[^:/\s]+):(\d+)/') {
                     $port = [int]$Matches[1]
                     if ($port -gt 0 -and $port -le 65535 -and $port -notin $ports) { $ports += $port }
                 }
-                if ($line -match '(?i)(?:Services|Servi.{0,2}os)\s*:\s*(.+)$') {
+                if ($line -match '(?i)(?:Services|Servi.{0,4}os)\s*:\s*(.+)$') {
                     foreach ($name in ($Matches[1].Trim() -split '[,;]')) {
                         $name = $name.Trim()
                         if ($name -and $name -notin $serviceNames) { $serviceNames += $name }
@@ -187,6 +190,7 @@ function Get-HttpSysListenerMap {
     } catch { }
     return $map
 }
+
 function Get-NetworkInventory {
     $processInfo = @{}
     try {
