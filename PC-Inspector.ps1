@@ -1,0 +1,319 @@
+# PC Inspector - local, read-only Windows diagnostics
+# Compatible with Windows PowerShell 5.1 and PowerShell 7 on Windows.
+# No changes are made to system settings, processes, files, or accounts.
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+$script:AppTitle = "PC Inspector"
+$script:SignatureCache = @{}
+$script:LastRefresh = $null
+
+function Get-SafeValue {
+    param([scriptblock]$Action, $Default = "Indisponível")
+    try { & $Action } catch { $Default }
+}
+
+function Get-ProcessInventory {
+    $items = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+        $p = $_
+        $path = [string]$p.ExecutablePath
+        $signature = "Sem caminho"
+        if ($path) {
+            if (-not $script:SignatureCache.ContainsKey($path)) {
+                try {
+                    $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+                    $script:SignatureCache[$path] = if ($sig.Status -eq "Valid") {
+                        "Assinatura válida"
+                    } elseif ($sig.Status -eq "NotSigned") {
+                        "Não assinado"
+                    } else {
+                        "Assinatura: $($sig.Status)"
+                    }
+                } catch { $script:SignatureCache[$path] = "Não verificado" }
+            }
+            $signature = $script:SignatureCache[$path]
+        }
+        [pscustomobject]@{
+            Processo = $p.Name
+            PID = $p.ProcessId
+            "Uso de memória (MB)" = if ($p.WorkingSetSize) { [math]::Round($p.WorkingSetSize / 1MB, 1) } else { 0 }
+            Assinatura = $signature
+            Caminho = $path
+        }
+    })
+    return $items | Sort-Object Processo
+}
+
+function Get-NetworkInventory {
+    $processNames = @{}
+    Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $processNames[$_.Id] = $_.ProcessName }
+    $rows = @(Get-NetTCPConnection -ErrorAction Stop | ForEach-Object {
+        $proc = if ($processNames.ContainsKey([int]$_.OwningProcess)) { $processNames[[int]$_.OwningProcess] } else { "Desconhecido" }
+        [pscustomobject]@{
+            Estado = [string]$_.State
+            "Endereço local" = "$($_.LocalAddress):$($_.LocalPort)"
+            "Endereço remoto" = "$($_.RemoteAddress):$($_.RemotePort)"
+            Processo = $proc
+            PID = $_.OwningProcess
+        }
+    })
+    return $rows | Sort-Object Estado, Processo
+}
+
+function Get-UserInventory {
+    $rows = [System.Collections.Generic.List[object]]::new()
+    try {
+        Get-LocalUser -ErrorAction Stop | ForEach-Object {
+            $rows.Add([pscustomobject]@{ Conta=$_.Name; Ativa=$_.Enabled; "Último acesso"=$_.LastLogon; Descrição=$_.Description; Grupo="—" })
+        }
+        try {
+            Get-LocalGroupMember -Group "Administradores" -ErrorAction Stop | ForEach-Object {
+                $name = $_.Name
+                $match = $rows | Where-Object { $_.Conta -eq ($name -split '\\')[-1] }
+                if ($match) { $match.Grupo = "Administrador" }
+                else { $rows.Add([pscustomobject]@{Conta=$name;Ativa="—";"Último acesso"="—";Descrição="Membro do grupo";Grupo="Administrador"}) }
+            }
+        } catch {
+            # Group membership may be unavailable on localized or restricted systems.
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{Conta="Não foi possível consultar contas locais";Ativa="—";"Último acesso"="—";Descrição=$_.Exception.Message;Grupo="—"})
+    }
+    return $rows
+}
+
+function Get-StartupInventory {
+    $rows = [System.Collections.Generic.List[object]]::new()
+    try {
+        Get-CimInstance Win32_StartupCommand -ErrorAction Stop | ForEach-Object {
+            $rows.Add([pscustomobject]@{Nome=$_.Name; Usuário=$_.User; Local=$_.Location; Comando=$_.Command})
+        }
+    } catch { }
+    try {
+        Get-ScheduledTask -ErrorAction Stop | ForEach-Object {
+            $task = $_
+            $state = [string]$task.State
+            $rows.Add([pscustomobject]@{Nome=$task.TaskName;Usuário=$task.TaskPath;Local="Tarefa agendada ($state)";Comando=($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join " | "})
+        }
+    } catch { }
+    return $rows
+}
+
+function Get-ProtectionSnapshot {
+    $result = [ordered]@{
+        "Microsoft Defender" = "Não foi possível consultar"
+        "Proteção em tempo real" = "Não disponível"
+        "Assinaturas do Defender" = "Não disponível"
+        "Firewall (Domínio)" = "Não disponível"
+        "Firewall (Privado)" = "Não disponível"
+        "Firewall (Público)" = "Não disponível"
+        "Detecções recentes" = "Não disponível"
+    }
+    try {
+        $d = Get-MpComputerStatus -ErrorAction Stop
+        $result["Microsoft Defender"] = if ($d.AMServiceEnabled) { "Serviço ativo" } else { "Serviço inativo" }
+        $result["Proteção em tempo real"] = if ($d.RealTimeProtectionEnabled) { "Ativada" } else { "Desativada" }
+        $result["Assinaturas do Defender"] = $d.AntivirusSignatureLastUpdated
+    } catch { }
+    try {
+        Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
+            $result["Firewall ($($_.Name))"] = if ($_.Enabled) { "Ativado" } else { "Desativado" }
+        }
+    } catch { }
+    try {
+        $threats = @(Get-MpThreatDetection -ErrorAction Stop)
+        $result["Detecções recentes"] = if ($threats.Count) { "$($threats.Count) registro(s) encontrado(s)" } else { "Nenhuma detecção registrada" }
+    } catch { }
+    return [pscustomobject]$result
+}
+
+function New-Grid {
+    param([System.Windows.Forms.TabPage]$Page)
+    $grid = [System.Windows.Forms.DataGridView]::new()
+    $grid.Dock = "Fill"
+    $grid.ReadOnly = $true
+    $grid.AllowUserToAddRows = $false
+    $grid.AllowUserToDeleteRows = $false
+    $grid.AllowUserToResizeRows = $false
+    $grid.MultiSelect = $false
+    $grid.SelectionMode = "FullRowSelect"
+    $grid.AutoSizeColumnsMode = "DisplayedCells"
+    $grid.BackgroundColor = [System.Drawing.Color]::White
+    $grid.BorderStyle = "None"
+    $grid.RowHeadersVisible = $false
+    $grid.EnableHeadersVisualStyles = $false
+    $grid.ColumnHeadersDefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(238,242,247)
+    $grid.ColumnHeadersDefaultCellStyle.ForeColor = [System.Drawing.Color]::FromArgb(45,55,72)
+    $grid.ColumnHeadersDefaultCellStyle.Font = [System.Drawing.Font]::new("Segoe UI",9,[System.Drawing.FontStyle]::Bold)
+    $grid.DefaultCellStyle.Font = [System.Drawing.Font]::new("Segoe UI",9)
+    $grid.DefaultCellStyle.SelectionBackColor = [System.Drawing.Color]::FromArgb(220,235,250)
+    $grid.DefaultCellStyle.SelectionForeColor = [System.Drawing.Color]::FromArgb(25,35,50)
+    $Page.Controls.Add($grid)
+    return $grid
+}
+
+function Set-GridData {
+    param($Grid, $Data)
+    $Grid.DataSource = $null
+    $Grid.DataSource = @($Data)
+    foreach ($column in $Grid.Columns) {
+        if ($column.Name -match "Caminho|Comando|Endereço remoto|Descrição") {
+            $column.AutoSizeMode = "Fill"
+            $column.MinimumWidth = 180
+        }
+    }
+}
+
+$form = [System.Windows.Forms.Form]::new()
+$form.Text = "$script:AppTitle — diagnóstico local do Windows"
+$form.Size = [System.Drawing.Size]::new(1180,760)
+$form.MinimumSize = [System.Drawing.Size]::new(900,600)
+$form.StartPosition = "CenterScreen"
+$form.BackColor = [System.Drawing.Color]::FromArgb(246,248,251)
+$form.Font = [System.Drawing.Font]::new("Segoe UI",9)
+
+$header = [System.Windows.Forms.Panel]::new()
+$header.Dock = "Top"
+$header.Height = 82
+$header.BackColor = [System.Drawing.Color]::FromArgb(29,45,67)
+$form.Controls.Add($header)
+
+$heading = [System.Windows.Forms.Label]::new()
+$heading.Text = "PC Inspector"
+$heading.ForeColor = [System.Drawing.Color]::White
+$heading.Font = [System.Drawing.Font]::new("Segoe UI",19,[System.Drawing.FontStyle]::Bold)
+$heading.Location = [System.Drawing.Point]::new(22,10)
+$heading.AutoSize = $true
+$header.Controls.Add($heading)
+
+$subheading = [System.Windows.Forms.Label]::new()
+$subheading.Text = "Visão local de processos, rede e proteção — modo somente leitura"
+$subheading.ForeColor = [System.Drawing.Color]::FromArgb(205,215,228)
+$subheading.Location = [System.Drawing.Point]::new(25,49)
+$subheading.AutoSize = $true
+$header.Controls.Add($subheading)
+
+$refreshAll = [System.Windows.Forms.Button]::new()
+$refreshAll.Text = "Atualizar tudo"
+$refreshAll.Size = [System.Drawing.Size]::new(125,34)
+$refreshAll.Anchor = "Top,Right"
+$refreshAll.Location = [System.Drawing.Point]::new(1020,23)
+$refreshAll.BackColor = [System.Drawing.Color]::FromArgb(65,130,190)
+$refreshAll.ForeColor = [System.Drawing.Color]::White
+$refreshAll.FlatStyle = "Flat"
+$refreshAll.FlatAppearance.BorderSize = 0
+$header.Controls.Add($refreshAll)
+
+$tabs = [System.Windows.Forms.TabControl]::new()
+$tabs.Dock = "Fill"
+$tabs.Font = [System.Drawing.Font]::new("Segoe UI",9)
+$form.Controls.Add($tabs)
+$tabs.BringToFront()
+
+$tabOverview = [System.Windows.Forms.TabPage]::new("Visão geral")
+$tabNetwork = [System.Windows.Forms.TabPage]::new("Rede")
+$tabProcesses = [System.Windows.Forms.TabPage]::new("Processos")
+$tabUsers = [System.Windows.Forms.TabPage]::new("Usuários")
+$tabStartup = [System.Windows.Forms.TabPage]::new("Inicialização")
+$tabProtection = [System.Windows.Forms.TabPage]::new("Proteção")
+@($tabOverview,$tabNetwork,$tabProcesses,$tabUsers,$tabStartup,$tabProtection) | ForEach-Object { $_.BackColor = [System.Drawing.Color]::White; $tabs.TabPages.Add($_) }
+
+$overviewPanel = [System.Windows.Forms.Panel]::new()
+$overviewPanel.Dock = "Fill"
+$overviewPanel.Padding = [System.Windows.Forms.Padding]::new(18)
+$tabOverview.Controls.Add($overviewPanel)
+
+$machineLabel = [System.Windows.Forms.Label]::new()
+$machineLabel.Text = "Preparando diagnóstico..."
+$machineLabel.Font = [System.Drawing.Font]::new("Segoe UI",13,[System.Drawing.FontStyle]::Bold)
+$machineLabel.Location = [System.Drawing.Point]::new(20,18)
+$machineLabel.AutoSize = $true
+$overviewPanel.Controls.Add($machineLabel)
+
+$summaryLabel = [System.Windows.Forms.Label]::new()
+$summaryLabel.Text = "Clique em Atualizar tudo para coletar as informações."
+$summaryLabel.Location = [System.Drawing.Point]::new(22,52)
+$summaryLabel.Size = [System.Drawing.Size]::new(1050,48)
+$overviewPanel.Controls.Add($summaryLabel)
+
+$alertTitle = [System.Windows.Forms.Label]::new()
+$alertTitle.Text = "Pontos que merecem atenção"
+$alertTitle.Font = [System.Drawing.Font]::new("Segoe UI",11,[System.Drawing.FontStyle]::Bold)
+$alertTitle.Location = [System.Drawing.Point]::new(22,115)
+$alertTitle.AutoSize = $true
+$overviewPanel.Controls.Add($alertTitle)
+
+$alerts = [System.Windows.Forms.ListBox]::new()
+$alerts.Location = [System.Drawing.Point]::new(22,148)
+$alerts.Size = [System.Drawing.Size]::new(1080,390)
+$alerts.Anchor = "Top,Bottom,Left,Right"
+$alerts.Font = [System.Drawing.Font]::new("Segoe UI",10)
+$overviewPanel.Controls.Add($alerts)
+
+$gridNetwork = New-Grid $tabNetwork
+$gridProcesses = New-Grid $tabProcesses
+$gridUsers = New-Grid $tabUsers
+$gridStartup = New-Grid $tabStartup
+$gridProtection = New-Grid $tabProtection
+
+$status = [System.Windows.Forms.StatusStrip]::new()
+$statusLabel = [System.Windows.Forms.ToolStripStatusLabel]::new()
+$statusLabel.Text = "Pronto. As consultas podem ser limitadas sem privilégios de administrador."
+[void]$status.Items.Add($statusLabel)
+$form.Controls.Add($status)
+
+function Update-Overview {
+    $computer = $env:COMPUTERNAME
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $machineLabel.Text = "$computer  •  $env:USERNAME"
+    if ($os) { $summaryLabel.Text = "$($os.Caption) | Versão $($os.Version) | Última atualização: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')" }
+    $alerts.Items.Clear()
+    $notes = [System.Collections.Generic.List[string]]::new()
+    if (-not (Test-Path "$env:ProgramFiles\Windows Defender")) { $notes.Add("Não foi possível confirmar a presença do Microsoft Defender pelo caminho padrão.") }
+    try {
+        $d = Get-MpComputerStatus -ErrorAction Stop
+        if (-not $d.RealTimeProtectionEnabled) { $notes.Add("INVESTIGAR: a proteção em tempo real do Defender aparece desativada.") }
+        if (-not $d.AMServiceEnabled) { $notes.Add("INVESTIGAR: o serviço do Defender aparece inativo.") }
+    } catch { $notes.Add("INFO: dados do Defender indisponíveis nesta sessão (permissão ou edição do Windows).") }
+    try {
+        $profiles = @(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { -not $_.Enabled })
+        foreach ($profile in $profiles) { $notes.Add("INVESTIGAR: firewall desativado no perfil $($profile.Name).") }
+    } catch { $notes.Add("INFO: não foi possível consultar os perfis do Firewall.") }
+    if ($gridProcesses.DataSource) {
+        $unsigned = @($gridProcesses.DataSource | Where-Object { $_.Assinatura -eq "Não assinado" })
+        if ($unsigned.Count) { $notes.Add("INFO: $($unsigned.Count) processo(s) sem assinatura digital. Isso é comum em programas legítimos; confira origem e caminho.") }
+        $odd = @($gridProcesses.DataSource | Where-Object { $_.Caminho -match '\\(Temp|Downloads)\\' })
+        if ($odd.Count) { $notes.Add("INVESTIGAR: $($odd.Count) processo(s) estão em pastas Temp/Downloads. Verifique se reconhece esses programas.") }
+    }
+    if (-not $notes.Count) { $notes.Add("Nenhum sinal básico de alerta foi identificado nas verificações disponíveis.") }
+    foreach ($note in $notes) { [void]$alerts.Items.Add($note) }
+    [void]$alerts.Items.Add("Atenção: estes indicadores são pistas para investigação, não um diagnóstico de malware.")
+}
+
+function Refresh-All {
+    $form.UseWaitCursor = $true
+    $statusLabel.Text = "Coletando informações..."
+    [System.Windows.Forms.Application]::DoEvents()
+    try {
+        Set-GridData $gridNetwork (Get-NetworkInventory)
+        Set-GridData $gridProcesses (Get-ProcessInventory)
+        Set-GridData $gridUsers (Get-UserInventory)
+        Set-GridData $gridStartup (Get-StartupInventory)
+        $protection = Get-ProtectionSnapshot
+        Set-GridData $gridProtection @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
+        Update-Overview
+        $script:LastRefresh = Get-Date
+        $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Algumas consultas podem exigir administrador."
+    } catch {
+        $statusLabel.Text = "A coleta encontrou um erro: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro na coleta","OK","Warning") | Out-Null
+    } finally {
+        $form.UseWaitCursor = $false
+    }
+}
+
+$refreshAll.Add_Click({ Refresh-All })
+$form.Add_Shown({ Refresh-All })
+[void]$form.ShowDialog()
