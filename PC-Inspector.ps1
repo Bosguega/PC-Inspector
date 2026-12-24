@@ -101,6 +101,24 @@ function Get-NetworkAddressScope {
     return "Não identificado"
 }
 
+function Test-SafeFilePath {
+    param([AllowNull()][string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    $candidate = $Path.Trim()
+    if ($candidate.Contains("<") -or $candidate.Contains(">")) { return $false }
+
+    try {
+        if (-not [System.IO.Path]::IsPathRooted($candidate)) { return $false }
+        foreach ($character in [System.IO.Path]::GetInvalidPathChars()) {
+            if ($candidate.Contains([string]$character)) { return $false }
+        }
+        return [bool](Test-Path -LiteralPath $candidate -PathType Leaf -ErrorAction Stop)
+    } catch {
+        return $false
+    }
+}
+
 function Get-HttpSysListenerMap {
     $map = @{}
     try {
@@ -158,7 +176,7 @@ function Get-NetworkInventory {
             $services = if ($serviceInfo.ContainsKey($id)) {@($serviceInfo[$id].ToArray()) -join ", "} else {""}
             $context = if ($id -eq 4 -and $httpSys.ContainsKey([int]$c.LocalPort)) {
                 $h = $httpSys[[int]$c.LocalPort]
-                if ($h.Path) {$path = $h.Path}
+                if ($h.Path -and (Test-SafeFilePath $h.Path)) {$path = $h.Path}
                 if ($h.Service) {$services = $h.Service}
                 $h.Details
             } elseif ($id -eq 4) {"Núcleo do Windows (PID 4)"}
@@ -167,7 +185,7 @@ function Get-NetworkInventory {
             else {"Caminho não disponível nesta coleta"}
 
             $signature = "Não consultada (caminho indisponível)"
-            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+            if ($path -and (Test-SafeFilePath $path)) {
                 if (-not $script:SignatureCache.ContainsKey($path)) {
                     try {
                         $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
@@ -214,7 +232,7 @@ function Get-NetworkInventory {
             $path = if ($p) {[string]$p.Path} else {""}
             $services = if ($serviceInfo.ContainsKey($id)) {@($serviceInfo[$id].ToArray()) -join ", "} else {""}
             $signature = "Não consultada (caminho indisponível)"
-            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+            if ($path -and (Test-SafeFilePath $path)) {
                 if (-not $script:SignatureCache.ContainsKey($path)) {
                     try {$sig=Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop;$script:SignatureCache[$path]=if($sig.Status -eq "Valid"){"Assinatura válida"}elseif($sig.Status -eq "NotSigned"){"Não assinado"}else{"Assinatura: $($sig.Status)"}} catch {$script:SignatureCache[$path]="Não verificado"}
                 }
