@@ -230,6 +230,17 @@ $subheading.Location = [System.Drawing.Point]::new(25,49)
 $subheading.AutoSize = $true
 $header.Controls.Add($subheading)
 
+$copyTab = [System.Windows.Forms.Button]::new()
+$copyTab.Text = "Copiar aba"
+$copyTab.Size = [System.Drawing.Size]::new(125,34)
+$copyTab.Anchor = "Top,Right"
+$copyTab.Location = [System.Drawing.Point]::new(885,23)
+$copyTab.BackColor = [System.Drawing.Color]::FromArgb(80,105,135)
+$copyTab.ForeColor = [System.Drawing.Color]::White
+$copyTab.FlatStyle = "Flat"
+$copyTab.FlatAppearance.BorderSize = 0
+$header.Controls.Add($copyTab)
+
 $refreshAll = [System.Windows.Forms.Button]::new()
 $refreshAll.Text = "Atualizar tudo"
 $refreshAll.Size = [System.Drawing.Size]::new(125,34)
@@ -329,11 +340,26 @@ function Update-Overview {
             $checksOk++
             $findings.Add("NORMAL | Microsoft Defender: serviço ativo e proteção em tempo real ativada.")
         } else {
-            $investigateCount++
             $details = [System.Collections.Generic.List[string]]::new()
             if (-not $defender.AMServiceEnabled) { $details.Add("serviço do Defender inativo") }
             if (-not $defender.RealTimeProtectionEnabled) { $details.Add("proteção em tempo real desativada") }
-            $findings.Add("INVESTIGAR | Microsoft Defender: $($details -join '; '). Abra Segurança do Windows e confirme se outro antivírus está gerenciando a proteção. Isso não prova infecção.")
+
+            # Security Center registration is a useful clue that another antivirus
+            # product is installed, but does not by itself prove that it is active.
+            $otherAntivirus = @()
+            try {
+                $otherAntivirus = @(Get-CimInstance -Namespace "root/SecurityCenter2" -ClassName AntiVirusProduct -ErrorAction Stop |
+                    Where-Object { $_.displayName -and $_.displayName -notmatch "Microsoft Defender|Windows Defender" } |
+                    Select-Object -ExpandProperty displayName -Unique)
+            } catch { }
+
+            if ($otherAntivirus.Count -gt 0) {
+                $checksOk++
+                $findings.Add("INFORMAÇÃO | Microsoft Defender: $($details -join '; '). Outro antivírus registrado no Centro de Segurança do Windows: $($otherAntivirus -join ', '). Confira se a proteção desse produto está ativa.")
+            } else {
+                $investigateCount++
+                $findings.Add("INVESTIGAR | Microsoft Defender: $($details -join '; '). Não foi possível confirmar outro antivírus registrado. Abra Segurança do Windows e confira quem está gerenciando a proteção. Isso não prova infecção.")
+            }
         }
     } catch {
         $findings.Add("INFORMAÇÃO | Não foi possível consultar o Defender nesta sessão. Pode ser limitação de permissão, edição do Windows ou disponibilidade do recurso.")
@@ -397,6 +423,53 @@ function Update-Overview {
     foreach ($finding in $findings) { $alerts.AppendText("$finding`r`n`r`n") }
     $alerts.AppendText("ESCOPO | Esta versão faz uma triagem básica. Não avalia profundamente cada conexão, tarefa agendada ou processo e não substitui um antivírus.")
 }
+function Copy-CurrentTab {
+    try {
+        $tab = $tabs.SelectedTab
+        $builder = [System.Text.StringBuilder]::new()
+        [void]$builder.AppendLine("PC Inspector — $($tab.Text)")
+        [void]$builder.AppendLine("Copiado em: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')")
+        [void]$builder.AppendLine()
+
+        if ($tab -eq $tabOverview) {
+            [void]$builder.AppendLine($machineLabel.Text)
+            [void]$builder.AppendLine($summaryLabel.Text)
+            [void]$builder.AppendLine()
+            [void]$builder.AppendLine("Pontos que merecem atenção:")
+            [void]$builder.AppendLine($alerts.Text)
+        } else {
+            $grid = switch ($tab) {
+                { $_ -eq $tabNetwork } { $gridNetwork; break }
+                { $_ -eq $tabProcesses } { $gridProcesses; break }
+                { $_ -eq $tabUsers } { $gridUsers; break }
+                { $_ -eq $tabStartup } { $gridStartup; break }
+                { $_ -eq $tabProtection } { $gridProtection; break }
+            }
+
+            if ($null -eq $grid -or $grid.Columns.Count -eq 0) {
+                [void]$builder.AppendLine("Nenhum dado disponível nesta aba. Clique em Atualizar tudo.")
+            } else {
+                $headers = @($grid.Columns | ForEach-Object { $_.HeaderText })
+                [void]$builder.AppendLine(($headers -join "`t"))
+                foreach ($row in $grid.Rows) {
+                    if (-not $row.IsNewRow) {
+                        $values = @($row.Cells | ForEach-Object {
+                            ([string]$_.Value) -replace "[`r`n`t]", " "
+                        })
+                        [void]$builder.AppendLine(($values -join "`t"))
+                    }
+                }
+            }
+        }
+
+        [System.Windows.Forms.Clipboard]::SetText($builder.ToString())
+        $statusLabel.Text = "Conteúdo da aba '$($tab.Text)' copiado. Você já pode colar no chat."
+    } catch {
+        $statusLabel.Text = "Não foi possível copiar a aba: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro ao copiar","OK","Warning") | Out-Null
+    }
+}
+
 function Refresh-All {
     $form.UseWaitCursor = $true
     $statusLabel.Text = "Coletando informações..."
@@ -419,6 +492,7 @@ function Refresh-All {
     }
 }
 
+$copyTab.Add_Click({ Copy-CurrentTab })
 $refreshAll.Add_Click({ Refresh-All })
 $form.Add_Shown({ Refresh-All })
 [void]$form.ShowDialog()
