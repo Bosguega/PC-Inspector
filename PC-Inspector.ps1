@@ -230,27 +230,36 @@ $subheading.Location = [System.Drawing.Point]::new(25,49)
 $subheading.AutoSize = $true
 $header.Controls.Add($subheading)
 
-$copyTab = [System.Windows.Forms.Button]::new()
-$copyTab.Text = "Copiar aba"
-$copyTab.Size = [System.Drawing.Size]::new(125,34)
-$copyTab.Anchor = "Top,Right"
-$copyTab.Location = [System.Drawing.Point]::new(885,23)
-$copyTab.BackColor = [System.Drawing.Color]::FromArgb(80,105,135)
-$copyTab.ForeColor = [System.Drawing.Color]::White
-$copyTab.FlatStyle = "Flat"
-$copyTab.FlatAppearance.BorderSize = 0
-$header.Controls.Add($copyTab)
+$headerActions = [System.Windows.Forms.FlowLayoutPanel]::new()
+$headerActions.Dock = "Right"
+$headerActions.Width = 270
+$headerActions.Height = 82
+$headerActions.FlowDirection = "RightToLeft"
+$headerActions.WrapContents = $false
+$headerActions.Padding = [System.Windows.Forms.Padding]::new(10,22,12,0)
+$headerActions.BackColor = [System.Drawing.Color]::Transparent
 
 $refreshAll = [System.Windows.Forms.Button]::new()
 $refreshAll.Text = "Atualizar tudo"
-$refreshAll.Size = [System.Drawing.Size]::new(125,34)
-$refreshAll.Anchor = "Top,Right"
-$refreshAll.Location = [System.Drawing.Point]::new(1020,23)
+$refreshAll.Size = [System.Drawing.Size]::new(118,34)
+$refreshAll.Margin = [System.Windows.Forms.Padding]::new(5,0,0,0)
 $refreshAll.BackColor = [System.Drawing.Color]::FromArgb(65,130,190)
 $refreshAll.ForeColor = [System.Drawing.Color]::White
 $refreshAll.FlatStyle = "Flat"
 $refreshAll.FlatAppearance.BorderSize = 0
-$header.Controls.Add($refreshAll)
+[void]$headerActions.Controls.Add($refreshAll)
+
+$copyTab = [System.Windows.Forms.Button]::new()
+$copyTab.Text = "Copiar aba"
+$copyTab.Size = [System.Drawing.Size]::new(118,34)
+$copyTab.Margin = [System.Windows.Forms.Padding]::new(0,0,5,0)
+$copyTab.BackColor = [System.Drawing.Color]::FromArgb(80,105,135)
+$copyTab.ForeColor = [System.Drawing.Color]::White
+$copyTab.FlatStyle = "Flat"
+$copyTab.FlatAppearance.BorderSize = 0
+[void]$headerActions.Controls.Add($copyTab)
+[void]$header.Controls.Add($headerActions)
+$headerActions.BringToFront()
 
 $tabs = [System.Windows.Forms.TabControl]::new()
 $tabs.Dock = "Fill"
