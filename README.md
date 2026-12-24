@@ -12,6 +12,7 @@ Ferramenta local para visualizar informações básicas de diagnóstico e segura
 - **Usuários:** contas locais e membros do grupo de administradores (quando a consulta é permitida).
 - **Inicialização:** programas configurados para iniciar com o Windows e tarefas agendadas, com estado, gatilho, usuário, fabricante, assinatura digital, executável e contexto quando essas informações estão disponíveis.
 - **Proteção:** estado consultável do Microsoft Defender, firewall e registros de detecção.
+- **Serviços:** serviços e drivers registrados no Windows, com estado, tipo de inicialização, usuário, PID, fabricante, assinatura digital, executável e contexto quando essas informações estão disponíveis.
 
 O botão **Executar como admin** permite abrir uma segunda janela com privilégios elevados, caso você autorize a solicitação do Windows. Isso pode liberar a consulta de alguns caminhos e detalhes protegidos; não é obrigatório e não altera configurações. O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na Visão geral, copia também o resumo e as explicações; nas demais abas, copia os cabeçalhos e todas as linhas da tabela em formato de texto separado por tabulações. Assim, é possível colar o resultado em um chat ou editor.
 
@@ -66,6 +67,8 @@ Nesta versão, a triagem automática considera somente o estado consultável do 
 A visão geral não faz uma avaliação profunda de conexões, tarefas agendadas ou de cada processo. Ela ajuda a apontar onde olhar, não decide se um arquivo é seguro e não executa ações corretivas.
 
 Na aba Inicialização, o Inspector tenta resolver o executável de cada entrada, inclusive lendo o destino de atalhos `.lnk` sem executá-los. Quando o arquivo está acessível, consulta seus metadados e assinatura digital localmente. Nas tarefas agendadas, apresenta o estado, o usuário configurado, os gatilhos e as ações encontradas. O estado **Habilitada/pronta** significa que a tarefa está habilitada e aguardando seu gatilho; não significa que esteja executando naquele momento. A indicação de fabricante pode vir dos metadados do arquivo ou do certificado de assinatura.
+
+Na aba **Serviços**, o Inspector consulta o cadastro de serviços do Windows sem iniciá-los, interrompê-los ou alterar suas configurações. A inicialização automática atrasada é identificada quando o Windows disponibiliza essa informação. Serviços hospedados por `svchost.exe` são identificados como processos compartilhados do Windows; drivers e serviços de sistema também podem aparecer na lista. Um serviço parado, manual ou desativado não é, por si só, um sinal de ameaça: muitos componentes são iniciados somente quando necessários. A assinatura válida ajuda a identificar o editor do arquivo, mas não é uma garantia absoluta de segurança.
 
 Entradas sem executável identificável, sem assinatura ou com caminho não resolvido não são consideradas maliciosas automaticamente. Algumas tarefas do Windows usam ações internas e não possuem um executável direto para avaliar. O contexto **Aplicativo conhecido: Ollama** é apenas uma identificação informativa: o programa pode continuar instalado e ser iniciado manualmente. O PC Inspector não desativa nem modifica programas de inicialização ou tarefas.
 
