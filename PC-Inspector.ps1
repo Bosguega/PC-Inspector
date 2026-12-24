@@ -122,25 +122,96 @@ function Test-SafeFilePath {
 function Get-HttpSysListenerMap {
     $map = @{}
     try {
-        $lines = @(& netsh.exe http show servicestate 2>$null)
+        # A visualização requestq mantém URLs, processos e serviços dentro da mesma fila.
+        # Isso evita associar uma URL a um serviço apenas por proximidade de linhas.
+        $lines = @(& netsh.exe http show servicestate view=requestq verbose=yes 2>$null)
+        if (-not $lines -or $lines.Count -eq 0) { return $map }
+
+        $queuePattern = '(?i)(?:Request queue name|Nome da fila de solicitações)\s*:'
+        $queueIndexes = @()
+        $minimumIndent = [int]::MaxValue
+
         for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match '(?i)https?://[^:/]+:(\d+)/') {
-                $port = [int]$Matches[1]
-                $service = ""
-                $imagePath = ""
-                $end = [Math]::Min($lines.Count - 1, $i + 30)
-                for ($j = $i; $j -le $end; $j++) {
-                    if (-not $imagePath -and $lines[$j] -match '(?i)(?:imagem|image):\s*(.+)$') { $imagePath = $Matches[1].Trim() }
-                    if (-not $service -and $lines[$j] -match '(?i)(?:servi.{0,2}os|services):\s*(.+)$') { $service = $Matches[1].Trim() }
-                    if ($imagePath -and $service) { break }
+            $line = [string]$lines[$i]
+            if ($line -match $queuePattern) {
+                $indent = $line.Length - $line.TrimStart().Length
+                $queueIndexes += $i
+                if ($indent -lt $minimumIndent) { $minimumIndent = $indent }
+            }
+        }
+
+        # As filas principais têm menor indentação; nomes repetidos dentro de
+        # grupos de URL são aninhados e não devem iniciar outro bloco.
+        $topQueueIndexes = @()
+        foreach ($index in $queueIndexes) {
+            $line = [string]$lines[$index]
+            $indent = $line.Length - $line.TrimStart().Length
+            if ($indent -eq $minimumIndent) { $topQueueIndexes += $index }
+        }
+
+        for ($q = 0; $q -lt $topQueueIndexes.Count; $q++) {
+            $blockStart = $topQueueIndexes[$q]
+            $blockEnd = if ($q + 1 -lt $topQueueIndexes.Count) {
+                $topQueueIndexes[$q + 1] - 1
+            } else {
+                $lines.Count - 1
+            }
+
+            $block = @($lines[$blockStart..$blockEnd])
+            $serviceNames = [System.Collections.Generic.List[string]]::new()
+            $imagePaths = [System.Collections.Generic.List[string]]::new()
+            $ports = [System.Collections.Generic.HashSet[int]]::new()
+
+            foreach ($lineObject in $block) {
+                $line = [string]$lineObject
+
+                if ($line -match '(?i)https?://(?:\+|[^:/\s]+):(\d+)/') {
+                    [void]$ports.Add([int]$Matches[1])
                 }
+
+                if ($line -match '(?i)^\s*(?:Services|Servi.{0,2}os)\s*:\s*(.+?)\s*$') {
+                    $value = $Matches[1].Trim()
+                    if ($value -and -not $serviceNames.Contains($value)) { $serviceNames.Add($value) }
+                }
+
+                if ($line -match '(?i)^\s*(?:Image|Imagem)\s*:\s*(.+?)\s*$') {
+                    $value = $Matches[1].Trim()
+                    if ($value -and (Test-SafeFilePath $value) -and -not $imagePaths.Contains($value)) {
+                        $imagePaths.Add($value)
+                    }
+                }
+            }
+
+            if ($ports.Count -eq 0) { continue }
+
+            $service = if ($serviceNames.Count -gt 0) { $serviceNames -join ", " } else { "" }
+            # Só expõe um caminho quando a fila aponta para um único executável.
+            $imagePath = if ($imagePaths.Count -eq 1) { $imagePaths[0] } else { "" }
+            $details = "HTTP.sys" + $(if ($service) { " — $service" })
+
+            foreach ($port in $ports) {
                 if (-not $map.ContainsKey($port)) {
-                    $map[$port] = [pscustomobject]@{Service=$service;Path=$imagePath;Details=("HTTP.sys" + $(if ($service) {" — $service"}))}
+                    $map[$port] = [pscustomobject]@{
+                        Service = $service
+                        Path = $imagePath
+                        Details = $details
+                    }
                 } else {
                     $existing = $map[$port]
-                    if ($service -and -not $existing.Service) { $existing.Service = $service }
-                    if ($imagePath -and -not $existing.Path) { $existing.Path = $imagePath }
-                    $existing.Details = "HTTP.sys" + $(if ($existing.Service) {" — $($existing.Service)"})
+                    if ($service) {
+                        $knownServices = @($existing.Service -split ',\s*' | Where-Object { $_ })
+                        foreach ($name in $serviceNames) {
+                            if ($name -notin $knownServices) { $knownServices += $name }
+                        }
+                        $existing.Service = $knownServices -join ", "
+                    }
+                    if ($imagePath -and $existing.Path -and $existing.Path -ne $imagePath) {
+                        # Mais de um executável associado à mesma porta: não escolher arbitrariamente.
+                        $existing.Path = ""
+                    } elseif ($imagePath -and -not $existing.Path) {
+                        $existing.Path = $imagePath
+                    }
+                    $existing.Details = "HTTP.sys" + $(if ($existing.Service) { " — $($existing.Service)" })
                 }
             }
         }
