@@ -165,6 +165,31 @@ function Get-NetworkInventory {
     return $rows | Sort-Object Protocolo, Estado, Processo
 }
 
+function Mask-NetworkEndpoint {
+    param([string]$Endpoint)
+    if ([string]::IsNullOrWhiteSpace($Endpoint) -or $Endpoint -eq "—") { return $Endpoint }
+    if ($Endpoint -match '^(\d{1,3}(?:\.\d{1,3}){3})(:\d+)$') {
+        $address = $Matches[1]; $port = $Matches[2]; $parts = $address.Split('.')
+        if ($address -eq "0.0.0.0" -or $parts[0] -eq "127") { return $Endpoint }
+        $private = ($parts[0] -eq "10") -or ($parts[0] -eq "172" -and [int]$parts[1] -ge 16 -and [int]$parts[1] -le 31) -or ($parts[0] -eq "192" -and $parts[1] -eq "168")
+        if ($private) { return ("{0}.{1}.{2}.*{3}" -f $parts[0],$parts[1],$parts[2],$port) }
+        return ("{0}.{1}.*.*{2}" -f $parts[0],$parts[1],$port)
+    }
+    if ($Endpoint -match '^\[(.+)\]:(\d+)$') {
+        $address = $Matches[1]; $port = $Matches[2]
+        if ($address -eq "::" -or $address -eq "::1") { return $Endpoint }
+        try {
+            $ip = [System.Net.IPAddress]::Parse($address)
+            if ($ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+                $bytes = $ip.GetAddressBytes(); $prefix = @()
+                for ($i = 0; $i -lt 8; $i += 2) { $prefix += ("{0:x2}{1:x2}" -f $bytes[$i],$bytes[$i+1]) }
+                return ("[{0}:****:****:****:****]:{1}" -f ($prefix -join ':'),$port)
+            }
+        } catch { }
+    }
+    return $Endpoint
+}
+
 function Get-UserInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
@@ -911,6 +936,7 @@ function Update-Overview {
     $alerts.AppendText("ESCOPO | Esta versão faz uma triagem básica. Não avalia profundamente cada conexão, tarefa agendada ou processo e não substitui um antivírus.")
 }
 function Copy-CurrentTab {
+    param([bool]$MaskNetworkAddresses = $false)
     try {
         $tab = $tabs.SelectedTab
         $builder = [System.Text.StringBuilder]::new()
@@ -942,16 +968,25 @@ function Copy-CurrentTab {
                 foreach ($row in $grid.Rows) {
                     if (-not $row.IsNewRow) {
                         $values = @($row.Cells | ForEach-Object {
-                            ([string]$_.Value) -replace "[`r`n`t]", " "
+                            $value = ([string]$_.Value) -replace '[\r\n\t]', ' '
+                            $header = [string]$grid.Columns[$_.ColumnIndex].HeaderText
+                            if ($MaskNetworkAddresses -and $tab -eq $tabNetwork -and $header -match '^Endereço (local|remoto)$') {
+                                $value = Mask-NetworkEndpoint -Endpoint $value
+                            }
+                            $value
                         })
-                        [void]$builder.AppendLine(($values -join "`t"))
+                        [void]$builder.AppendLine(($values -join ([string][char]9)))
                     }
                 }
             }
         }
 
+        if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
+            [void]$builder.Insert(0, ("PRIVACIDADE | Endereços IP mascarados para compartilhamento; portas e demais dados foram preservados." + [Environment]::NewLine))
+        }
         [System.Windows.Forms.Clipboard]::SetText($builder.ToString())
-        $statusLabel.Text = "Conteúdo da aba '$($tab.Text)' copiado. Você já pode colar no chat."
+        $copyMode = if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) { " com censura de IPs" } else { " sem censura adicional" }
+        $statusLabel.Text = "Aba '$($tab.Text)' copiada$copyMode. Você já pode colar no chat."
     } catch {
         $statusLabel.Text = "Não foi possível copiar a aba: $($_.Exception.Message)"
         [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro ao copiar","OK","Warning") | Out-Null
@@ -981,7 +1016,18 @@ function Refresh-All {
     }
 }
 
-$copyTab.Add_Click({ Copy-CurrentTab })
+$copyTab.Add_Click({
+    if ($tabs.SelectedTab -eq $tabNetwork) {
+        $copyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+        $maskedItem = $copyMenu.Items.Add("Copiar com censura (recomendado)")
+        $plainItem = $copyMenu.Items.Add("Copiar sem censura")
+        $maskedItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $true })
+        $plainItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $false })
+        $copyMenu.Show($copyTab, [System.Drawing.Point]::new(0, $copyTab.Height))
+    } else {
+        Copy-CurrentTab
+    }
+})
 $adminButton.Add_Click({
     if (Test-IsAdministrator) {
         $statusLabel.Text = "O PC Inspector já está sendo executado como administrador."
