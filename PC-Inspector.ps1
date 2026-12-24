@@ -159,8 +159,41 @@ function New-Grid {
 
 function Set-GridData {
     param($Grid, $Data)
+
+    # DataGridView binds more reliably to a DataTable than to PowerShell's
+    # automatically generated arrays of PSCustomObject instances.
+    $table = [System.Data.DataTable]::new()
+    $items = @($Data)
+
+    if ($items.Count -gt 0 -and $null -ne $items[0]) {
+        $properties = @($items[0].PSObject.Properties | Where-Object {
+            $_.MemberType -in @("NoteProperty", "Property", "AliasProperty")
+        })
+
+        foreach ($property in $properties) {
+            [void]$table.Columns.Add([string]$property.Name, [string])
+        }
+
+        foreach ($item in $items) {
+            $row = $table.NewRow()
+            foreach ($property in $properties) {
+                $value = $item.PSObject.Properties[$property.Name].Value
+                if ($null -eq $value) {
+                    $row[$property.Name] = ""
+                } elseif ($value -is [datetime]) {
+                    $row[$property.Name] = $value.ToString("dd/MM/yyyy HH:mm:ss")
+                } else {
+                    $row[$property.Name] = [string]$value
+                }
+            }
+            [void]$table.Rows.Add($row)
+        }
+    }
+
+    $Grid.AutoGenerateColumns = $true
     $Grid.DataSource = $null
-    $Grid.DataSource = @($Data)
+    $Grid.DataSource = $table
+
     foreach ($column in $Grid.Columns) {
         if ($column.Name -match "Caminho|Comando|Endereço remoto|Descrição") {
             $column.AutoSizeMode = "Fill"
