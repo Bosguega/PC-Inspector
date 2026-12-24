@@ -1,4 +1,4 @@
-# PC Inspector
+﻿# PC Inspector
 
 Ferramenta local para visualizar informações básicas de diagnóstico e segurança do Windows.
 
@@ -10,7 +10,7 @@ Ferramenta local para visualizar informações básicas de diagnóstico e segura
 - **Rede:** conexões TCP, endereços, portas, estado e processo associado.
 - **Processos:** processos ativos, PID, memória, contexto básico, caminho do executável e estado da assinatura digital.
 - **Usuários:** contas locais e membros do grupo de administradores (quando a consulta é permitida).
-- **Inicialização:** comandos de inicialização e tarefas agendadas.
+- **Inicialização:** programas configurados para iniciar com o Windows e tarefas agendadas, com estado, gatilho, usuário, fabricante, assinatura digital, executável e contexto quando essas informações estão disponíveis.
 - **Proteção:** estado consultável do Microsoft Defender, firewall e registros de detecção.
 
 O botão **Executar como admin** permite abrir uma segunda janela com privilégios elevados, caso você autorize a solicitação do Windows. Isso pode liberar a consulta de alguns caminhos e detalhes protegidos; não é obrigatório e não altera configurações. O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na Visão geral, copia também o resumo e as explicações; nas demais abas, copia os cabeçalhos e todas as linhas da tabela em formato de texto separado por tabulações. Assim, é possível colar o resultado em um chat ou editor.
@@ -64,6 +64,10 @@ Itens marcados como **INFORMAÇÃO** indicam que a consulta não estava disponí
 Nesta versão, a triagem automática considera somente o estado consultável do Defender, o registro de antivírus de terceiros, os perfis do Firewall e dois indicadores simples de processos (ausência de assinatura digital e execução a partir de Temp/Downloads). Processos cujo caminho não pôde ser consultado são apresentados como informação separada e não são contados como arquivos sem assinatura. A coluna Contexto identifica alguns componentes conhecidos do Windows pelo nome ou localização, mas isso não autentica o executável nem substitui a verificação de assinatura. A ausência de assinatura ou a localização em uma dessas pastas não prova comportamento malicioso.
 
 A visão geral não faz uma avaliação profunda de conexões, tarefas agendadas ou de cada processo. Ela ajuda a apontar onde olhar, não decide se um arquivo é seguro e não executa ações corretivas.
+
+Na aba Inicialização, o Inspector tenta resolver o executável de cada entrada, inclusive lendo o destino de atalhos `.lnk` sem executá-los. Quando o arquivo está acessível, consulta seus metadados e assinatura digital localmente. Nas tarefas agendadas, apresenta o estado, o usuário configurado, os gatilhos e as ações encontradas. O estado **Habilitada/pronta** significa que a tarefa está habilitada e aguardando seu gatilho; não significa que esteja executando naquele momento. A indicação de fabricante pode vir dos metadados do arquivo ou do certificado de assinatura.
+
+Entradas sem executável identificável, sem assinatura ou com caminho não resolvido não são consideradas maliciosas automaticamente. Algumas tarefas do Windows usam ações internas e não possuem um executável direto para avaliar. O contexto **Aplicativo conhecido: Ollama** é apenas uma identificação informativa: o programa pode continuar instalado e ser iniciado manualmente. O PC Inspector não desativa nem modifica programas de inicialização ou tarefas.
 
 ## Limitações conhecidas desta versão
 
