@@ -1072,6 +1072,23 @@ function Update-Overview {
     foreach ($finding in $findings) { $alerts.AppendText("$finding`r`n`r`n") }
     $alerts.AppendText("ESCOPO | Esta versão faz uma triagem básica. Não avalia profundamente cada conexão, tarefa agendada ou processo e não substitui um antivírus.")
 }
+function Mask-UserProfilePath {
+    param([string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+
+    $profilePath = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+    if ([string]::IsNullOrWhiteSpace($profilePath)) { $profilePath = [string]$env:USERPROFILE }
+    if ([string]::IsNullOrWhiteSpace($profilePath)) { return $Value }
+
+    $normalizedProfile = $profilePath.TrimEnd('\','/')
+    if (-not $normalizedProfile) { return $Value }
+
+    # Replace only the current user's profile root; keep the useful remainder
+    # of the executable path (for example AppData\Local\Vendor\app.exe).
+    $pattern = [regex]::Escape($normalizedProfile) + '(?=[\\/]|$)'
+    return [regex]::Replace($Value, $pattern, '%USERPROFILE%', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
+
 function Copy-CurrentTab {
     param([bool]$MaskNetworkAddresses = $false)
     try {
@@ -1105,10 +1122,13 @@ function Copy-CurrentTab {
                 foreach ($row in $grid.Rows) {
                     if (-not $row.IsNewRow) {
                         $values = @($row.Cells | ForEach-Object {
-                            $value = ([string]$_.Value) -replace '[\r\n\t]', ' '
+                            $value = ([string]$_.Value) -replace '[`r`n`t]', ' '
                             $header = [string]$grid.Columns[$_.ColumnIndex].HeaderText
-                            if ($MaskNetworkAddresses -and $tab -eq $tabNetwork -and $header -match '^Endereço (local|remoto)$') {
-                                $value = Mask-NetworkEndpoint -Endpoint $value
+                            if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
+                                if ($header -match '^Endereço (local|remoto)$') {
+                                    $value = Mask-NetworkEndpoint -Endpoint $value
+                                }
+                                $value = Mask-UserProfilePath -Value $value
                             }
                             $value
                         })
@@ -1119,10 +1139,10 @@ function Copy-CurrentTab {
         }
 
         if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
-            [void]$builder.Insert(0, ("PRIVACIDADE | Endereços IP mascarados para compartilhamento; portas e demais dados foram preservados." + [Environment]::NewLine))
+            [void]$builder.Insert(0, ("PRIVACIDADE | Endereços IP e caminhos pessoais mascarados para compartilhamento; portas e demais dados foram preservados." + [Environment]::NewLine))
         }
         [System.Windows.Forms.Clipboard]::SetText($builder.ToString())
-        $copyMode = if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) { " com censura de IPs" } else { " sem censura adicional" }
+        $copyMode = if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) { " com censura de IPs e caminhos pessoais" } else { " sem censura adicional" }
         $statusLabel.Text = "Aba '$($tab.Text)' copiada$copyMode. Você já pode colar no chat."
     } catch {
         $statusLabel.Text = "Não foi possível copiar a aba: $($_.Exception.Message)"
