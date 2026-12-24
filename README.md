@@ -7,14 +7,14 @@ Ferramenta local para visualizar informações básicas de diagnóstico e segura
 **Primeira versão experimental.** O aplicativo apresenta uma interface gráfica em Windows Forms e reúne consultas locais em abas:
 
 - **Visão geral:** identificação do computador e indicadores básicos para investigação.
-- **Rede:** conexões TCP, endereços, portas, estado e processo associado.
+- **Rede:** conexões TCP e endpoints UDP, endereços, portas, estados em português, classificação do tipo de endereço e identificação de processo, serviço, caminho e assinatura quando disponíveis. Para listeners do HTTP.sys, tenta identificar a URL e o serviço que registrou a porta.
 - **Processos:** processos ativos, PID, memória, contexto básico, caminho do executável e estado da assinatura digital.
 - **Usuários:** contas locais e membros do grupo de administradores (quando a consulta é permitida).
 - **Inicialização:** programas configurados para iniciar com o Windows e tarefas agendadas, com estado, gatilho, usuário, fabricante, assinatura digital, executável e contexto quando essas informações estão disponíveis.
 - **Proteção:** estado consultável do Microsoft Defender, firewall e registros de detecção.
 - **Serviços:** serviços e drivers registrados no Windows, com estado, tipo de inicialização, usuário, PID, fabricante, assinatura digital, executável e contexto quando essas informações estão disponíveis.
 
-O botão **Executar como admin** permite abrir uma segunda janela com privilégios elevados, caso você autorize a solicitação do Windows. Isso pode liberar a consulta de alguns caminhos e detalhes protegidos; não é obrigatório e não altera configurações. O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na Visão geral, copia também o resumo e as explicações; nas demais abas, copia os cabeçalhos e todas as linhas da tabela em formato de texto separado por tabulações. Assim, é possível colar o resultado em um chat ou editor.
+O botão **Executar como admin** permite abrir uma segunda janela com privilégios elevados, caso você autorize a solicitação do Windows. Isso pode liberar a consulta de alguns caminhos e detalhes protegidos; não é obrigatório e não altera configurações. O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na aba Rede, oferece duas opções: **Copiar com censura (recomendado)**, que mascara parcialmente IPs privados e externos sem ocultar portas, processos ou serviços, e **Copiar sem censura**, que preserva os endereços originais. A censura afeta somente o texto copiado; a tabela continua exibindo os dados completos. Nas demais abas, a cópia mantém o comportamento anterior.
 
 ## Requisitos
 
