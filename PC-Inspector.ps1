@@ -19,7 +19,19 @@ function Get-ProcessInventory {
     $items = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
         $p = $_
         $path = [string]$p.ExecutablePath
-        $signature = "Sem caminho"
+
+        # Win32_Process may omit ExecutablePath for protected processes or
+        # when access is restricted. Try the Process API as a secondary source.
+        if (-not $path) {
+            try {
+                $processObject = Get-Process -Id $p.ProcessId -ErrorAction Stop
+                $path = [string]$processObject.MainModule.FileName
+            } catch {
+                # Keep the path unavailable when Windows denies access.
+            }
+        }
+
+        $signature = "Caminho não acessível"
         if ($path) {
             if (-not $script:SignatureCache.ContainsKey($path)) {
                 try {
