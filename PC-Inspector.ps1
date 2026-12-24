@@ -174,7 +174,7 @@ function Get-HttpSysListenerMap {
                     if ($value -and -not $serviceNames.Contains($value)) { $serviceNames.Add($value) }
                 }
 
-                if ($line -match '(?i)(?:^|,\s*)(?:Image|Imagem)\s*:\s*(.+?)\s*
+                if ($line -match '(?i)(?:^|,\s*)(?:Image|Imagem)\s*:\s*(.+)\s*') {
                     $value = $Matches[1].Trim()
                     if ($value -and (Test-SafeFilePath $value) -and -not $imagePaths.Contains($value)) {
                         $imagePaths.Add($value)
