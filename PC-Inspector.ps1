@@ -69,9 +69,12 @@ function Get-UserInventory {
             $rows.Add([pscustomobject]@{ Conta=$_.Name; Ativa=$_.Enabled; "Último acesso"=$_.LastLogon; Descrição=$_.Description; Grupo="—" })
         }
         try {
-            Get-LocalGroupMember -Group "Administradores" -ErrorAction Stop | ForEach-Object {
+            # Resolve the built-in Administrators group by SID, independent of Windows display language.
+            $adminGroup = Get-LocalGroup -SID "S-1-5-32-544" -ErrorAction Stop
+            Get-LocalGroupMember -Group $adminGroup.Name -ErrorAction Stop | ForEach-Object {
                 $name = $_.Name
-                $match = $rows | Where-Object { $_.Conta -eq ($name -split '\\')[-1] }
+                $account = ($name -split '\\')[-1]
+                $match = $rows | Where-Object { $_.Conta -eq $account }
                 if ($match) { $match.Grupo = "Administrador" }
                 else { $rows.Add([pscustomobject]@{Conta=$name;Ativa="—";"Último acesso"="—";Descrição="Membro do grupo";Grupo="Administrador"}) }
             }
