@@ -196,8 +196,9 @@ function Set-GridData {
 
     foreach ($column in $Grid.Columns) {
         if ($column.Name -match "Caminho|Comando|Endereço remoto|Descrição") {
+            # Fill distributes available space without imposing a minimum
+            # that may exceed the current grid/client width.
             $column.AutoSizeMode = "Fill"
-            $column.MinimumWidth = 180
         }
     }
 }
