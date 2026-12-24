@@ -127,16 +127,33 @@ function Resolve-StartupExecutable {
     $expanded = [Environment]::ExpandEnvironmentVariables($Command.Trim())
     $candidate = ""
 
-    # Startup entries may point to a shortcut. Read its target without launching it.
+    # Resolve bare shortcut names in common Start Menu folders without launching them.
     if ($expanded -match '^(?:"([^"]+\.lnk)"|(\S+\.lnk))') {
         $shortcut = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
-        if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+        $shortcutPaths = @()
+        if ([System.IO.Path]::IsPathRooted($shortcut)) {
+            $shortcutPaths += $shortcut
+        } else {
+            $shortcutName = [System.IO.Path]::GetFileName($shortcut)
+            $shortcutPaths += @(
+                (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\$shortcutName"),
+                (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Startup\$shortcutName"),
+                (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$shortcutName"),
+                (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\$shortcutName")
+            )
+        }
+        $shortcutPath = $shortcutPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if ($shortcutPath) {
+            $shell = $null
             try {
                 $shell = New-Object -ComObject WScript.Shell
-                $link = $shell.CreateShortcut($shortcut)
+                $link = $shell.CreateShortcut($shortcutPath)
                 $candidate = [string]$link.TargetPath
-                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+                if ($link.Arguments) { $candidate = ($candidate + " " + [string]$link.Arguments).Trim() }
             } catch { }
+            finally {
+                if ($shell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
+            }
         }
     }
 
@@ -220,6 +237,10 @@ function Get-StartupFileAssessment {
         $cached = $script:StartupSignatureCache[$Executable]
         $signature = [string]$cached.Status
         if ($cached.Publisher) { $manufacturer = [string]$cached.Publisher }
+        $knownPublisher = $manufacturer -match '(?i)Brave Software|Epic Games|Valve|Electronic Arts|Blizzard|GOG|Proton|Google|Microsoft|Gen Digital|AVG|Logitech|Epson|NVIDIA|Ollama'
+        if ($context -eq "Origem não confirmada" -and $signature -eq "Assinatura válida" -and $knownPublisher) {
+            $context = "Aplicativo conhecido (assinatura válida)"
+        }
     } elseif ($Executable) {
         $signature = "Arquivo não localizado"
         if ($context -eq "Origem não confirmada") { $context = "Caminho não resolvido" }
@@ -244,7 +265,8 @@ function Format-StartupTaskTrigger {
     $descriptions = @()
     foreach ($trigger in @($Triggers)) {
         if ($null -eq $trigger) { continue }
-        $type = $trigger.CimClass.CimClassName
+        $type = if ($trigger.CimClass -and $trigger.CimClass.CimClassName) { [string]$trigger.CimClass.CimClassName } else { "" }
+        if ([string]::IsNullOrWhiteSpace($type)) { continue }
         switch -Regex ($type) {
             "BootTrigger" { $descriptions += "Inicialização do sistema"; break }
             "LogonTrigger" { $descriptions += "Logon do usuário"; break }
@@ -257,7 +279,8 @@ function Format-StartupTaskTrigger {
             default { $descriptions += "Gatilho: $($type -replace 'MSFT_Task','' -replace 'Trigger','')" }
         }
     }
-    if ($descriptions.Count -eq 0) { return "Não informado" }
+    $descriptions = @($descriptions | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($descriptions.Count -eq 0) { return "Não identificado" }
     return (($descriptions | Select-Object -Unique) -join "; ")
 }
 
@@ -345,6 +368,96 @@ function Get-StartupInventory {
         $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
     }
     return $rows
+}
+
+function Get-ServiceInventory {
+    $rows = [System.Collections.Generic.List[object]]::new()
+    try {
+        $services = @(Get-CimInstance Win32_Service -ErrorAction Stop)
+        foreach ($service in $services) {
+            $rawPath = [Environment]::ExpandEnvironmentVariables([string]$service.PathName).Trim()
+            $executable = ""
+            if ($rawPath -match '^"([^"]+)"') {
+                $executable = $Matches[1]
+            } elseif ($rawPath -match '^(.+?\.exe)(?:\s|$)') {
+                $executable = $Matches[1].Trim('"')
+            } elseif ($rawPath -match '^(.+?\.sys)(?:\s|$)') {
+                $executable = $Matches[1].Trim('"')
+            }
+
+            $manufacturer = "Não identificado"
+            $signature = "Executável não identificado"
+            $context = "Origem não confirmada"
+            $displayExecutable = if ($executable) { $executable } else { "Executável não identificado" }
+
+            if ($executable -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
+                try {
+                    $file = Get-Item -LiteralPath $executable -ErrorAction Stop
+                    if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
+                } catch { }
+                if ($script:SignatureCache.ContainsKey($executable)) {
+                    $signature = [string]$script:SignatureCache[$executable]
+                } else {
+                    try {
+                        $sig = Get-AuthenticodeSignature -LiteralPath $executable -ErrorAction Stop
+                        $signature = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
+                        $script:SignatureCache[$executable] = $signature
+                    } catch { $signature = "Não verificada" }
+                }
+                if ($manufacturer -match '(?i)Microsoft|Windows') {
+                    $context = "Componente do Windows"
+                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton') {
+                    $context = "Aplicativo conhecido"
+                } elseif ($executable -match '^[A-Za-z]:\\Windows\\') {
+                    $context = "Executável na pasta do Windows"
+                } elseif ($signature -eq "Assinatura válida") {
+                    $context = "Executável assinado; origem a conferir"
+                }
+            } elseif ($executable) {
+                $signature = "Arquivo não localizado"
+                $context = "Caminho não resolvido"
+            }
+
+            $startMode = switch ([string]$service.StartMode) {
+                "Auto" { "Automático" }
+                "Manual" { "Manual" }
+                "Disabled" { "Desativado" }
+                "Boot" { "Inicialização (driver)" }
+                "System" { "Sistema (driver)" }
+                default { [string]$service.StartMode }
+            }
+            if ($service.StartMode -eq "Auto") {
+                try {
+                    $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$($service.Name)"
+                    $delayed = (Get-ItemProperty -LiteralPath $serviceKey -Name DelayedAutoStart -ErrorAction SilentlyContinue).DelayedAutoStart
+                    if ($delayed -eq 1) { $startMode = "Automático (atraso)" }
+                } catch { }
+            }
+            $serviceType = if ([string]$service.ServiceType -match '(?i)kernel|file system') { "Driver/sistema" } else { "Serviço" }
+            if ($executable -match '(?i)\\svchost\.exe$') { $context = "Host compartilhado de serviços do Windows" }
+
+            $rows.Add([pscustomobject]@{
+                Serviço = [string]$service.Name
+                Nome = [string]$service.DisplayName
+                Tipo = $serviceType
+                Estado = [string]$service.State
+                Inicialização = $startMode
+                Usuário = [string]$service.StartName
+                PID = [string]$service.ProcessId
+                Fabricante = $manufacturer
+                Assinatura = $signature
+                Executável = $displayExecutable
+                Contexto = $context
+                Detalhes = $rawPath
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{
+            Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID=""
+            Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message
+        })
+    }
+    return $rows | Sort-Object Tipo, Nome
 }
 
 function Get-ProtectionSnapshot {
@@ -527,7 +640,8 @@ $tabProcesses = [System.Windows.Forms.TabPage]::new("Processos")
 $tabUsers = [System.Windows.Forms.TabPage]::new("Usuários")
 $tabStartup = [System.Windows.Forms.TabPage]::new("Inicialização")
 $tabProtection = [System.Windows.Forms.TabPage]::new("Proteção")
-@($tabOverview,$tabNetwork,$tabProcesses,$tabUsers,$tabStartup,$tabProtection) | ForEach-Object { $_.BackColor = [System.Drawing.Color]::White; $tabs.TabPages.Add($_) }
+$tabServices = [System.Windows.Forms.TabPage]::new("Serviços")
+@($tabOverview,$tabNetwork,$tabProcesses,$tabUsers,$tabStartup,$tabProtection,$tabServices) | ForEach-Object { $_.BackColor = [System.Drawing.Color]::White; $tabs.TabPages.Add($_) }
 
 $overviewPanel = [System.Windows.Forms.Panel]::new()
 $overviewPanel.Dock = "Fill"
@@ -571,6 +685,7 @@ $gridProcesses = New-Grid $tabProcesses
 $gridUsers = New-Grid $tabUsers
 $gridStartup = New-Grid $tabStartup
 $gridProtection = New-Grid $tabProtection
+$gridServices = New-Grid $tabServices
 
 $status = [System.Windows.Forms.StatusStrip]::new()
 $statusLabel = [System.Windows.Forms.ToolStripStatusLabel]::new()
@@ -710,6 +825,7 @@ function Copy-CurrentTab {
                 { $_ -eq $tabUsers } { $gridUsers; break }
                 { $_ -eq $tabStartup } { $gridStartup; break }
                 { $_ -eq $tabProtection } { $gridProtection; break }
+                { $_ -eq $tabServices } { $gridServices; break }
             }
 
             if ($null -eq $grid -or $grid.Columns.Count -eq 0) {
@@ -745,6 +861,7 @@ function Refresh-All {
         Set-GridData $gridProcesses (Get-ProcessInventory)
         Set-GridData $gridUsers (Get-UserInventory)
         Set-GridData $gridStartup (Get-StartupInventory)
+        Set-GridData $gridServices (Get-ServiceInventory)
         $protection = Get-ProtectionSnapshot
         Set-GridData $gridProtection @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
         Update-Overview
