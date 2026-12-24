@@ -375,7 +375,20 @@ function Get-ServiceInventory {
     try {
         $services = @(Get-CimInstance Win32_Service -ErrorAction Stop)
         foreach ($service in $services) {
-            $rawPath = [Environment]::ExpandEnvironmentVariables([string]$service.PathName).Trim()
+            $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$($service.Name)"
+            $registryImagePath = ""
+            $serviceDll = ""
+            try {
+                $registryData = Get-ItemProperty -LiteralPath $serviceKey -ErrorAction Stop
+                $registryImagePath = [string]$registryData.ImagePath
+                $serviceDll = [string](Get-ItemProperty -LiteralPath "$serviceKey\Parameters" -Name ServiceDll -ErrorAction SilentlyContinue).ServiceDll
+            } catch { }
+
+            $rawPath = [string]$service.PathName
+            if ([string]::IsNullOrWhiteSpace($rawPath)) { $rawPath = $registryImagePath }
+            $rawPath = [Environment]::ExpandEnvironmentVariables($rawPath).Trim()
+            $serviceDll = [Environment]::ExpandEnvironmentVariables($serviceDll).Trim()
+            $rawPath = $rawPath -replace '(?i)^\\SystemRoot', $env:SystemRoot
             $executable = ""
             if ($rawPath -match '^"([^"]+)"') {
                 $executable = $Matches[1]
@@ -387,8 +400,8 @@ function Get-ServiceInventory {
 
             $manufacturer = "Não identificado"
             $signature = "Executável não identificado"
-            $context = "Origem não confirmada"
-            $displayExecutable = if ($executable) { $executable } else { "Executável não identificado" }
+            $context = "Consulta limitada: caminho do binário não disponível"
+            $displayExecutable = if ($executable) { $executable } elseif ($serviceDll) { "DLL do serviço: $serviceDll" } else { "Executável não identificado" }
 
             if ($executable -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
                 try {
@@ -402,20 +415,37 @@ function Get-ServiceInventory {
                         $sig = Get-AuthenticodeSignature -LiteralPath $executable -ErrorAction Stop
                         $signature = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
                         $script:SignatureCache[$executable] = $signature
+                        if ($manufacturer -eq "Não identificado" -and $sig.SignerCertificate) {
+                            $subject = [string]$sig.SignerCertificate.Subject
+                            if ($subject -match '(?:^|,)\s*CN=([^,]+)') { $manufacturer = $Matches[1].Trim() }
+                        }
                     } catch { $signature = "Não verificada" }
                 }
+
                 if ($manufacturer -match '(?i)Microsoft|Windows') {
                     $context = "Componente do Windows"
-                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton') {
+                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton|OpenAI') {
                     $context = "Aplicativo conhecido"
                 } elseif ($executable -match '^[A-Za-z]:\\Windows\\') {
                     $context = "Executável na pasta do Windows"
                 } elseif ($signature -eq "Assinatura válida") {
-                    $context = "Executável assinado; origem a conferir"
+                    $context = "Executável assinado; fabricante não reconhecido"
                 }
             } elseif ($executable) {
                 $signature = "Arquivo não localizado"
-                $context = "Caminho não resolvido"
+                $context = "Caminho obtido, mas arquivo não localizado"
+            }
+
+            if ($executable -match '(?i)\\svchost\.exe$') {
+                $context = "Host compartilhado de serviços do Windows"
+            }
+
+            if (-not $executable -and $service.Name -match '^(?i:LSM|McmSvc|NetSetupSvc|PlutonQcService)$') {
+                $context = "Serviço conhecido do Windows; binário não exposto pela consulta"
+                if ($signature -eq "Executável não identificado") { $signature = "Não avaliada: binário não identificado" }
+            } elseif (-not $executable -and $serviceDll -and (Test-Path -LiteralPath $serviceDll -PathType Leaf)) {
+                $context = "Serviço hospedado; DLL localizada"
+                if ($signature -eq "Executável não identificado") { $signature = "DLL localizada; assinatura não avaliada" }
             }
 
             $startMode = switch ([string]$service.StartMode) {
@@ -428,7 +458,6 @@ function Get-ServiceInventory {
             }
             if ($service.StartMode -eq "Auto") {
                 try {
-                    $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$($service.Name)"
                     $delayed = (Get-ItemProperty -LiteralPath $serviceKey -Name DelayedAutoStart -ErrorAction SilentlyContinue).DelayedAutoStart
                     if ($delayed -eq 1) { $startMode = "Automático (atraso)" }
                 } catch { }
@@ -444,7 +473,8 @@ function Get-ServiceInventory {
                 "Continue Pending" { "Retomando" }
                 default { [string]$service.State }
             }
-            if ($executable -match '(?i)\\svchost\.exe$') { $context = "Host compartilhado de serviços do Windows" }
+            $details = $rawPath
+            if ($serviceDll) { $details = ($details + " | DLL do serviço: " + $serviceDll).Trim(" |") }
 
             $rows.Add([pscustomobject]@{
                 Serviço = [string]$service.Name
@@ -458,18 +488,14 @@ function Get-ServiceInventory {
                 Assinatura = $signature
                 Executável = $displayExecutable
                 Contexto = $context
-                Detalhes = $rawPath
+                Detalhes = $details
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{
-            Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID=""
-            Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message
-        })
+        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
     }
-    return $rows | Sort-Object Tipo, Nome
+    return $rows
 }
-
 function Get-ProtectionSnapshot {
     $result = [ordered]@{
         "Microsoft Defender" = "Não foi possível consultar"
