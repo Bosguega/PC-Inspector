@@ -447,7 +447,7 @@ function Update-Overview {
         $unusualPath = @($processTable.Rows | Where-Object { $_["Caminho"] -match '\\(Temp|Downloads)\\' })
         $unknownPath = @($processTable.Rows | Where-Object { $_["Caminho"] -eq "Caminho não acessível" })
         $checksAvailable++
-        if ($unsigned.Count -eq 0 -and $unusualPath.Count -eq 0) {
+        if ($unsigned.Count -eq 0 -and $unusualPath.Count -eq 0 -and $unknownPath.Count -eq 0) {
             $checksOk++
             $findings.Add("NORMAL | Processos: nenhum dos indicadores simples (sem assinatura ou caminho em Temp/Downloads) foi encontrado.")
         } else {
