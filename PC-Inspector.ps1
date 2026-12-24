@@ -304,30 +304,94 @@ function Update-Overview {
     $computer = $env:COMPUTERNAME
     $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
     $machineLabel.Text = "$computer  •  $env:USERNAME"
-    if ($os) { $summaryLabel.Text = "$($os.Caption) | Versão $($os.Version) | Última atualização: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')" }
-    $alerts.Items.Clear()
-    $notes = [System.Collections.Generic.List[string]]::new()
-    if (-not (Test-Path "$env:ProgramFiles\Windows Defender")) { $notes.Add("Não foi possível confirmar a presença do Microsoft Defender pelo caminho padrão.") }
-    try {
-        $d = Get-MpComputerStatus -ErrorAction Stop
-        if (-not $d.RealTimeProtectionEnabled) { $notes.Add("INVESTIGAR: a proteção em tempo real do Defender aparece desativada.") }
-        if (-not $d.AMServiceEnabled) { $notes.Add("INVESTIGAR: o serviço do Defender aparece inativo.") }
-    } catch { $notes.Add("INFO: dados do Defender indisponíveis nesta sessão (permissão ou edição do Windows).") }
-    try {
-        $profiles = @(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { -not $_.Enabled })
-        foreach ($profile in $profiles) { $notes.Add("INVESTIGAR: firewall desativado no perfil $($profile.Name).") }
-    } catch { $notes.Add("INFO: não foi possível consultar os perfis do Firewall.") }
-    if ($gridProcesses.DataSource) {
-        $unsigned = @($gridProcesses.DataSource | Where-Object { $_.Assinatura -eq "Não assinado" })
-        if ($unsigned.Count) { $notes.Add("INFO: $($unsigned.Count) processo(s) sem assinatura digital. Isso é comum em programas legítimos; confira origem e caminho.") }
-        $odd = @($gridProcesses.DataSource | Where-Object { $_.Caminho -match '\\(Temp|Downloads)\\' })
-        if ($odd.Count) { $notes.Add("INVESTIGAR: $($odd.Count) processo(s) estão em pastas Temp/Downloads. Verifique se reconhece esses programas.") }
+    if ($os) {
+        $summaryLabel.Text = "$($os.Caption) | Versão $($os.Version) | Verificação: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')"
     }
-    if (-not $notes.Count) { $notes.Add("Nenhum sinal básico de alerta foi identificado nas verificações disponíveis.") }
-    foreach ($note in $notes) { [void]$alerts.Items.Add($note) }
-    [void]$alerts.Items.Add("Atenção: estes indicadores são pistas para investigação, não um diagnóstico de malware.")
-}
 
+    $alerts.Items.Clear()
+    $findings = [System.Collections.Generic.List[string]]::new()
+    $checksAvailable = 0
+    $checksOk = 0
+    $attentionCount = 0
+    $investigateCount = 0
+
+    # Defender: a disabled real-time protection is worth checking, but may be
+    # expected when another antivirus product is managing protection.
+    try {
+        $defender = Get-MpComputerStatus -ErrorAction Stop
+        $checksAvailable++
+        if ($defender.AMServiceEnabled -and $defender.RealTimeProtectionEnabled) {
+            $checksOk++
+            $findings.Add("NORMAL | Microsoft Defender: serviço ativo e proteção em tempo real ativada.")
+        } else {
+            $investigateCount++
+            $details = [System.Collections.Generic.List[string]]::new()
+            if (-not $defender.AMServiceEnabled) { $details.Add("serviço do Defender inativo") }
+            if (-not $defender.RealTimeProtectionEnabled) { $details.Add("proteção em tempo real desativada") }
+            $findings.Add("INVESTIGAR | Microsoft Defender: $($details -join '; '). Abra Segurança do Windows e confirme se outro antivírus está gerenciando a proteção. Isso não prova infecção.")
+        }
+    } catch {
+        $findings.Add("INFORMAÇÃO | Não foi possível consultar o Defender nesta sessão. Pode ser limitação de permissão, edição do Windows ou disponibilidade do recurso.")
+    }
+
+    # Firewall: report each disabled profile separately; profiles not currently
+    # in use may legitimately have a different state.
+    try {
+        $profiles = @(Get-NetFirewallProfile -ErrorAction Stop)
+        if ($profiles.Count -gt 0) {
+            $checksAvailable++
+            $disabledProfiles = @($profiles | Where-Object { -not $_.Enabled })
+            if ($disabledProfiles.Count -eq 0) {
+                $checksOk++
+                $findings.Add("NORMAL | Firewall do Windows: todos os perfis consultados estão ativados.")
+            } else {
+                foreach ($profile in $disabledProfiles) {
+                    $investigateCount++
+                    $findings.Add("INVESTIGAR | Firewall ($($profile.Name)): aparece desativado. Confira se esse perfil corresponde à rede em uso e se há outro firewall instalado.")
+                }
+            }
+        } else {
+            $findings.Add("INFORMAÇÃO | O Windows não retornou perfis de Firewall.")
+        }
+    } catch {
+        $findings.Add("INFORMAÇÃO | Não foi possível consultar o Firewall. A coleta pode depender de permissões ou componentes disponíveis no Windows.")
+    }
+
+    # Process indicators are deliberately advisory. Unsigned applications and
+    # files in user-writable folders are common and must never be called malware.
+    $processTable = $gridProcesses.DataSource
+    if ($null -ne $processTable -and $processTable -is [System.Data.DataTable]) {
+        $unsigned = @($processTable.Rows | Where-Object { $_["Assinatura"] -eq "Não assinado" })
+        $unusualPath = @($processTable.Rows | Where-Object { $_["Caminho"] -match '\\(Temp|Downloads)\\' })
+        $checksAvailable++
+        if ($unsigned.Count -eq 0 -and $unusualPath.Count -eq 0) {
+            $checksOk++
+            $findings.Add("NORMAL | Processos: nenhum dos indicadores simples (sem assinatura ou caminho em Temp/Downloads) foi encontrado.")
+        } else {
+            if ($unsigned.Count -gt 0) {
+                $attentionCount++
+                $findings.Add("ATENÇÃO | $($unsigned.Count) processo(s) sem assinatura digital. Isso é comum em programas legítimos; se não reconhecer algum, confira o caminho e a origem antes de tomar qualquer ação.")
+            }
+            if ($unusualPath.Count -gt 0) {
+                $attentionCount++
+                $findings.Add("ATENÇÃO | $($unusualPath.Count) processo(s) estão em Temp ou Downloads. A localização merece conferência, mas não indica malware por si só.")
+            }
+        }
+    } else {
+        $findings.Add("INFORMAÇÃO | A análise simples de processos não ficou disponível. Atualize a coleta para incluir esse resultado.")
+    }
+
+    if ($investigateCount -eq 0 -and $attentionCount -eq 0 -and $checksAvailable -gt 0 -and $checksOk -eq $checksAvailable) {
+        $summaryLabel.Text = "As verificações básicas disponíveis não apontaram indicadores que precisem de atenção. Isso não é garantia de ausência de ameaças."
+    } elseif ($investigateCount -gt 0 -or $attentionCount -gt 0) {
+        $summaryLabel.Text = "$investigateCount item(ns) para investigar e $attentionCount item(ns) de atenção. Leia as explicações abaixo; nenhum desses indicadores confirma malware."
+    } else {
+        $summaryLabel.Text = "Coleta concluída, mas algumas verificações não estavam disponíveis. Consulte os itens informativos abaixo."
+    }
+
+    foreach ($finding in $findings) { [void]$alerts.Items.Add($finding) }
+    [void]$alerts.Items.Add("ESCOPO | Esta versão faz uma triagem básica. Não avalia profundamente cada conexão, tarefa agendada ou processo e não substitui um antivírus.")
+}
 function Refresh-All {
     $form.UseWaitCursor = $true
     $statusLabel.Text = "Coletando informações..."
