@@ -101,47 +101,108 @@ function Get-NetworkAddressScope {
     return "Não identificado"
 }
 
+function Get-HttpSysListenerMap {
+    $map = @{}
+    try {
+        $lines = @(& netsh.exe http show servicestate 2>$null)
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '(?i)https?://[^:/]+:(\d+)/') {
+                $port = [int]$Matches[1]
+                $service = ""
+                $imagePath = ""
+                $end = [Math]::Min($lines.Count - 1, $i + 30)
+                for ($j = $i; $j -le $end; $j++) {
+                    if (-not $imagePath -and $lines[$j] -match '(?i)(?:imagem|image):\s*(.+)$') { $imagePath = $Matches[1].Trim() }
+                    if (-not $service -and $lines[$j] -match '(?i)(?:servi.{0,2}os|services):\s*(.+)$') { $service = $Matches[1].Trim() }
+                    if ($imagePath -and $service) { break }
+                }
+                if (-not $map.ContainsKey($port)) {
+                    $map[$port] = [pscustomobject]@{Service=$service;Path=$imagePath;Details=("HTTP.sys" + $(if ($service) {" — $service"}))}
+                }
+            }
+        }
+    } catch { }
+    return $map
+}
+
 function Get-NetworkInventory {
     $processInfo = @{}
     try {
         Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
-            $processInfo[[int]$_.ProcessId] = [pscustomobject]@{ Name=[string]$_.Name; Path=[string]$_.ExecutablePath }
+            $processInfo[[int]$_.ProcessId] = [pscustomobject]@{Name=[string]$_.Name;Path=[string]$_.ExecutablePath}
         }
     } catch {
         Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
-            $processInfo[[int]$_.Id] = [pscustomobject]@{ Name=[string]$_.ProcessName; Path="" }
+            $processInfo[[int]$_.Id] = [pscustomobject]@{Name=[string]$_.ProcessName;Path=""}
         }
     }
 
-    $rows = [System.Collections.Generic.List[object]]::new()
-    Get-NetTCPConnection -ErrorAction Stop | ForEach-Object {
-        $c = $_
-        $id = [int]$c.OwningProcess
-        $p = $processInfo[$id]
-        $name = if ($p -and $p.Name) { $p.Name } elseif ($id -eq 4) { "System" } else { "Desconhecido" }
-        $state = switch ([string]$c.State) {
-            "Bound" { "Reservada localmente" }
-            "Listen" { "Escutando (aguardando conexões)" }
-            "Established" { "Conectada" }
-            "CloseWait" { "Aguardando fechamento local" }
-            "TimeWait" { "Aguardando encerramento TCP" }
-            "SynSent" { "Tentando conectar" }
-            "SynReceived" { "Conexão recebida (handshake)" }
-            "FinWait1" { "Encerrando conexão (1/2)" }
-            "FinWait2" { "Encerrando conexão (2/2)" }
-            "Closing" { "Fechamento simultâneo" }
-            "LastAck" { "Aguardando confirmação final" }
-            default { [string]$c.State }
+    $serviceInfo = @{}
+    try {
+        Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object {$_.ProcessId -gt 0} | ForEach-Object {
+            $id = [int]$_.ProcessId
+            if (-not $serviceInfo.ContainsKey($id)) {$serviceInfo[$id] = [System.Collections.Generic.List[string]]::new()}
+            $serviceInfo[$id].Add([string]$_.Name)
         }
-        $local = if ([string]$c.LocalAddress -match ':') { "[{0}]:{1}" -f $c.LocalAddress,$c.LocalPort } else { "{0}:{1}" -f $c.LocalAddress,$c.LocalPort }
-        $remote = if ([string]$c.RemoteAddress -match ':') { "[{0}]:{1}" -f $c.RemoteAddress,$c.RemotePort } else { "{0}:{1}" -f $c.RemoteAddress,$c.RemotePort }
-        $scope = Get-NetworkAddressScope ([string]$c.RemoteAddress)
-        if ($c.State -eq "Listen" -or $c.State -eq "Bound") { $scope = Get-NetworkAddressScope ([string]$c.LocalAddress) }
-        $rows.Add([pscustomobject]@{
-            Protocolo="TCP"; Estado=$state; "Endereço local"=$local; "Endereço remoto"=$remote
-            "Tipo de endereço"=$scope; Processo=$name; PID=$id
-            Contexto=$(if ($id -eq 4) {"Núcleo do Windows (PID 4)"} elseif ($p.Path) {$p.Path} else {"Caminho não disponível"})
-        })
+    } catch { }
+    $httpSys = Get-HttpSysListenerMap
+    $rows = [System.Collections.Generic.List[object]]::new()
+
+    try {
+        Get-NetTCPConnection -ErrorAction Stop | ForEach-Object {
+            $c = $_
+            $id = [int]$c.OwningProcess
+            $p = $processInfo[$id]
+            $name = if ($p -and $p.Name) {$p.Name} elseif ($id -eq 4) {"System"} else {"Desconhecido"}
+            $path = if ($p) {[string]$p.Path} else {""}
+            $services = if ($serviceInfo.ContainsKey($id)) {@($serviceInfo[$id].ToArray()) -join ", "} else {""}
+            $context = if ($id -eq 4 -and $httpSys.ContainsKey([int]$c.LocalPort)) {
+                $h = $httpSys[[int]$c.LocalPort]
+                if ($h.Path) {$path = $h.Path}
+                if ($h.Service) {$services = $h.Service}
+                $h.Details
+            } elseif ($id -eq 4) {"Núcleo do Windows (PID 4)"}
+            elseif ($services) {"Serviço(s): $services"}
+            elseif ($path) {"Processo com caminho identificado"}
+            else {"Caminho não disponível nesta coleta"}
+
+            $signature = "Não consultada (caminho indisponível)"
+            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                if (-not $script:SignatureCache.ContainsKey($path)) {
+                    try {
+                        $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+                        $script:SignatureCache[$path] = if ($sig.Status -eq "Valid") {"Assinatura válida"} elseif ($sig.Status -eq "NotSigned") {"Não assinado"} else {"Assinatura: $($sig.Status)"}
+                    } catch {$script:SignatureCache[$path] = "Não verificado"}
+                }
+                $signature = [string]$script:SignatureCache[$path]
+            } elseif ($path) {$signature = "Arquivo não localizado"}
+
+            $state = switch ([string]$c.State) {
+                "Bound" {"Reservada localmente"}
+                "Listen" {"Escutando (aguardando conexões)"}
+                "Established" {"Conectada"}
+                "CloseWait" {"Aguardando fechamento local"}
+                "TimeWait" {"Aguardando encerramento TCP"}
+                "SynSent" {"Tentando conectar"}
+                "SynReceived" {"Conexão recebida (handshake)"}
+                "FinWait1" {"Encerrando conexão (1/2)"}
+                "FinWait2" {"Encerrando conexão (2/2)"}
+                "Closing" {"Fechamento simultâneo"}
+                "LastAck" {"Aguardando confirmação final"}
+                default {[string]$c.State}
+            }
+            $local = if ([string]$c.LocalAddress -match ':') {"[{0}]:{1}" -f $c.LocalAddress,$c.LocalPort} else {"{0}:{1}" -f $c.LocalAddress,$c.LocalPort}
+            $remote = if ([string]$c.RemoteAddress -match ':') {"[{0}]:{1}" -f $c.RemoteAddress,$c.RemotePort} else {"{0}:{1}" -f $c.RemoteAddress,$c.RemotePort}
+            $scope = Get-NetworkAddressScope ([string]$c.RemoteAddress)
+            if ($c.State -eq "Listen" -or $c.State -eq "Bound") {$scope = Get-NetworkAddressScope ([string]$c.LocalAddress)}
+            $rows.Add([pscustomobject]@{
+                Protocolo="TCP";Estado=$state;"Endereço local"=$local;"Endereço remoto"=$remote
+                "Tipo de endereço"=$scope;Processo=$name;PID=$id;Serviço=$services;Assinatura=$signature
+                Contexto=$context;Executável=$(if ($path) {$path} else {"Caminho não disponível"})
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{Protocolo="TCP";Estado="Consulta indisponível";"Endereço local"="";"Endereço remoto"="";"Tipo de endereço"="";Processo="";PID="";Serviço="";Assinatura="";Contexto=$_.Exception.Message;Executável=""})
     }
 
     try {
@@ -149,20 +210,30 @@ function Get-NetworkInventory {
             $e = $_
             $id = [int]$e.OwningProcess
             $p = $processInfo[$id]
-            $name = if ($p -and $p.Name) { $p.Name } elseif ($id -eq 4) { "System" } else { "Desconhecido" }
-            $local = if ([string]$e.LocalAddress -match ':') { "[{0}]:{1}" -f $e.LocalAddress,$e.LocalPort } else { "{0}:{1}" -f $e.LocalAddress,$e.LocalPort }
+            $name = if ($p -and $p.Name) {$p.Name} elseif ($id -eq 4) {"System"} else {"Desconhecido"}
+            $path = if ($p) {[string]$p.Path} else {""}
+            $services = if ($serviceInfo.ContainsKey($id)) {@($serviceInfo[$id].ToArray()) -join ", "} else {""}
+            $signature = "Não consultada (caminho indisponível)"
+            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                if (-not $script:SignatureCache.ContainsKey($path)) {
+                    try {$sig=Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop;$script:SignatureCache[$path]=if($sig.Status -eq "Valid"){"Assinatura válida"}elseif($sig.Status -eq "NotSigned"){"Não assinado"}else{"Assinatura: $($sig.Status)"}} catch {$script:SignatureCache[$path]="Não verificado"}
+                }
+                $signature = [string]$script:SignatureCache[$path]
+            }
+            $local = if ([string]$e.LocalAddress -match ':') {"[{0}]:{1}" -f $e.LocalAddress,$e.LocalPort} else {"{0}:{1}" -f $e.LocalAddress,$e.LocalPort}
+            $context = if ($id -eq 4) {"Núcleo do Windows (PID 4)"} elseif ($services) {"Serviço(s): $services"} elseif ($path) {"Processo com caminho identificado"} else {"Caminho não disponível nesta coleta"}
             $rows.Add([pscustomobject]@{
-                Protocolo="UDP"; Estado="Endpoint UDP (sem estado de conexão)"
-                "Endereço local"=$local; "Endereço remoto"="—"
+                Protocolo="UDP";Estado="Endpoint UDP (sem estado de conexão)"
+                "Endereço local"=$local;"Endereço remoto"="—"
                 "Tipo de endereço"=(Get-NetworkAddressScope ([string]$e.LocalAddress))
-                Processo=$name; PID=$id
-                Contexto=$(if ($id -eq 4) {"Núcleo do Windows (PID 4)"} elseif ($p.Path) {$p.Path} else {"Caminho não disponível"})
+                Processo=$name;PID=$id;Serviço=$services;Assinatura=$signature;Contexto=$context
+                Executável=$(if ($path) {$path} else {"Caminho não disponível"})
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Protocolo="UDP";Estado="Consulta indisponível";"Endereço local"="";"Endereço remoto"="";"Tipo de endereço"="";Processo="";PID="";Contexto=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Protocolo="UDP";Estado="Consulta indisponível";"Endereço local"="";"Endereço remoto"="";"Tipo de endereço"="";Processo="";PID="";Serviço="";Assinatura="";Contexto=$_.Exception.Message;Executável=""})
     }
-    return $rows | Sort-Object Protocolo, Estado, Processo
+    return $rows | Sort-Object Protocolo,Estado,Processo
 }
 
 function Mask-NetworkEndpoint {
@@ -682,7 +753,7 @@ function Set-GridData {
     $Grid.DataSource = $table
 
     foreach ($column in $Grid.Columns) {
-        if ($column.Name -match "Caminho|Comando|Endereço remoto|Descrição") {
+        if ($column.Name -match "Caminho|Executável|Comando|Endereço remoto|Serviço|Contexto|Descrição") {
             # Fill distributes available space without imposing a minimum
             # that may exceed the current grid/client width.
             $column.AutoSizeMode = "Fill"
