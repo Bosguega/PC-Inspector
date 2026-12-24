@@ -181,8 +181,6 @@ $header = [System.Windows.Forms.Panel]::new()
 $header.Dock = "Top"
 $header.Height = 82
 $header.BackColor = [System.Drawing.Color]::FromArgb(29,45,67)
-$form.Controls.Add($header)
-
 $heading = [System.Windows.Forms.Label]::new()
 $heading.Text = "PC Inspector"
 $heading.ForeColor = [System.Drawing.Color]::White
@@ -213,7 +211,8 @@ $tabs = [System.Windows.Forms.TabControl]::new()
 $tabs.Dock = "Fill"
 $tabs.Font = [System.Drawing.Font]::new("Segoe UI",9)
 $form.Controls.Add($tabs)
-$tabs.BringToFront()
+$tabs.SendToBack()
+$form.Controls.Add($header)
 
 $tabOverview = [System.Windows.Forms.TabPage]::new("Visão geral")
 $tabNetwork = [System.Windows.Forms.TabPage]::new("Rede")
