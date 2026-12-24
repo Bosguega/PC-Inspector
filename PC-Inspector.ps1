@@ -136,6 +136,11 @@ function Get-HttpSysListenerMap {
                 }
                 if (-not $map.ContainsKey($port)) {
                     $map[$port] = [pscustomobject]@{Service=$service;Path=$imagePath;Details=("HTTP.sys" + $(if ($service) {" — $service"}))}
+                } else {
+                    $existing = $map[$port]
+                    if ($service -and -not $existing.Service) { $existing.Service = $service }
+                    if ($imagePath -and -not $existing.Path) { $existing.Path = $imagePath }
+                    $existing.Details = "HTTP.sys" + $(if ($existing.Service) {" — $($existing.Service)"})
                 }
             }
         }
