@@ -8,6 +8,7 @@ Add-Type -AssemblyName System.Drawing
 
 $script:AppTitle = "PC Inspector"
 $script:SignatureCache = @{}
+$script:StartupSignatureCache = @{}
 $script:LastRefresh = $null
 
 function Test-IsAdministrator {
@@ -196,22 +197,22 @@ function Get-StartupFileAssessment {
             if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
         } catch { }
 
-        if (-not $script:SignatureCache.ContainsKey($Executable)) {
+        if (-not $script:StartupSignatureCache.ContainsKey($Executable)) {
             try {
                 $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
                 $publisher = ""
                 if ($sig.SignerCertificate) {
                     $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
                 }
-                $script:SignatureCache[$Executable] = [pscustomobject]@{
+                $script:StartupSignatureCache[$Executable] = [pscustomobject]@{
                     Status = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
                     Publisher = $publisher
                 }
             } catch {
-                $script:SignatureCache[$Executable] = [pscustomobject]@{Status="Não verificada";Publisher=""}
+                $script:StartupSignatureCache[$Executable] = [pscustomobject]@{Status="Não verificada";Publisher=""}
             }
         }
-        $cached = $script:SignatureCache[$Executable]
+        $cached = $script:StartupSignatureCache[$Executable]
         $signature = [string]$cached.Status
         if ($cached.Publisher) { $manufacturer = [string]$cached.Publisher }
     } elseif ($Executable) {
