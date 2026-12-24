@@ -1122,7 +1122,7 @@ function Copy-CurrentTab {
                 foreach ($row in $grid.Rows) {
                     if (-not $row.IsNewRow) {
                         $values = @($row.Cells | ForEach-Object {
-                            $value = ([string]$_.Value) -replace '[`r`n`t]', ' '
+                            $value = ([string]$_.Value) -replace '[\r\n\t]', ' '
                             $header = [string]$grid.Columns[$_.ColumnIndex].HeaderText
                             if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
                                 if ($header -match '^Endereço (local|remoto)$') {
