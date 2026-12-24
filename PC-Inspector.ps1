@@ -281,11 +281,16 @@ $alertTitle.Location = [System.Drawing.Point]::new(22,115)
 $alertTitle.AutoSize = $true
 $overviewPanel.Controls.Add($alertTitle)
 
-$alerts = [System.Windows.Forms.ListBox]::new()
+$alerts = [System.Windows.Forms.TextBox]::new()
 $alerts.Location = [System.Drawing.Point]::new(22,148)
 $alerts.Size = [System.Drawing.Size]::new(1080,390)
 $alerts.Anchor = "Top,Bottom,Left,Right"
 $alerts.Font = [System.Drawing.Font]::new("Segoe UI",10)
+$alerts.Multiline = $true
+$alerts.ReadOnly = $true
+$alerts.WordWrap = $true
+$alerts.ScrollBars = "Vertical"
+$alerts.BorderStyle = "FixedSingle"
 $overviewPanel.Controls.Add($alerts)
 
 $gridNetwork = New-Grid $tabNetwork
@@ -308,7 +313,7 @@ function Update-Overview {
         $summaryLabel.Text = "$($os.Caption) | Versão $($os.Version) | Verificação: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')"
     }
 
-    $alerts.Items.Clear()
+    $alerts.Clear()
     $findings = [System.Collections.Generic.List[string]]::new()
     $checksAvailable = 0
     $checksOk = 0
@@ -389,8 +394,8 @@ function Update-Overview {
         $summaryLabel.Text = "Coleta concluída, mas algumas verificações não estavam disponíveis. Consulte os itens informativos abaixo."
     }
 
-    foreach ($finding in $findings) { [void]$alerts.Items.Add($finding) }
-    [void]$alerts.Items.Add("ESCOPO | Esta versão faz uma triagem básica. Não avalia profundamente cada conexão, tarefa agendada ou processo e não substitui um antivírus.")
+    foreach ($finding in $findings) { $alerts.AppendText("$finding`r`n`r`n") }
+    $alerts.AppendText("ESCOPO | Esta versão faz uma triagem básica. Não avalia profundamente cada conexão, tarefa agendada ou processo e não substitui um antivírus.")
 }
 function Refresh-All {
     $form.UseWaitCursor = $true
