@@ -8,12 +8,12 @@ Ferramenta local para visualizar informações básicas de diagnóstico e segura
 
 - **Visão geral:** identificação do computador e indicadores básicos para investigação.
 - **Rede:** conexões TCP, endereços, portas, estado e processo associado.
-- **Processos:** processos ativos, PID, memória, caminho do executável e estado da assinatura digital.
+- **Processos:** processos ativos, PID, memória, contexto básico, caminho do executável e estado da assinatura digital.
 - **Usuários:** contas locais e membros do grupo de administradores (quando a consulta é permitida).
 - **Inicialização:** comandos de inicialização e tarefas agendadas.
 - **Proteção:** estado consultável do Microsoft Defender, firewall e registros de detecção.
 
-O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na Visão geral, copia também o resumo e as explicações; nas demais abas, copia os cabeçalhos e todas as linhas da tabela em formato de texto separado por tabulações. Assim, é possível colar o resultado em um chat ou editor.
+O botão **Executar como admin** permite abrir uma segunda janela com privilégios elevados, caso você autorize a solicitação do Windows. Isso pode liberar a consulta de alguns caminhos e detalhes protegidos; não é obrigatório e não altera configurações. O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na Visão geral, copia também o resumo e as explicações; nas demais abas, copia os cabeçalhos e todas as linhas da tabela em formato de texto separado por tabulações. Assim, é possível colar o resultado em um chat ou editor.
 
 ## Requisitos
 
@@ -61,13 +61,13 @@ A visão geral usa três rótulos simples:
 
 Itens marcados como **INFORMAÇÃO** indicam que a consulta não estava disponível ou que o Defender está inativo enquanto outro antivírus aparece registrado no Centro de Segurança do Windows. O registro de outro produto é uma indicação útil, mas não comprova sozinho que sua proteção esteja ativa; confirme isso no próprio antivírus.
 
-Nesta versão, a triagem automática considera somente o estado consultável do Defender, o registro de antivírus de terceiros, os perfis do Firewall e dois indicadores simples de processos (ausência de assinatura digital e execução a partir de Temp/Downloads). A ausência de assinatura ou a localização em uma dessas pastas não prova comportamento malicioso.
+Nesta versão, a triagem automática considera somente o estado consultável do Defender, o registro de antivírus de terceiros, os perfis do Firewall e dois indicadores simples de processos (ausência de assinatura digital e execução a partir de Temp/Downloads). Processos cujo caminho não pôde ser consultado são apresentados como informação separada e não são contados como arquivos sem assinatura. A coluna Contexto identifica alguns componentes conhecidos do Windows pelo nome ou localização, mas isso não autentica o executável nem substitui a verificação de assinatura. A ausência de assinatura ou a localização em uma dessas pastas não prova comportamento malicioso.
 
 A visão geral não faz uma avaliação profunda de conexões, tarefas agendadas ou de cada processo. Ela ajuda a apontar onde olhar, não decide se um arquivo é seguro e não executa ações corretivas.
 
 ## Limitações conhecidas desta versão
 
-- A consulta de algumas informações depende dos módulos e permissões disponíveis no Windows.
+- A consulta de algumas informações depende dos módulos e permissões disponíveis no Windows. Executar como administrador pode ampliar o acesso, mas o Windows ainda protege determinados processos.
 - O inventário de processos verifica assinaturas durante a coleta e pode levar alguns segundos.
 - Ainda não há exportação de relatório, histórico de execuções ou consulta ao VirusTotal.
 - A interface e as regras de interpretação ainda precisam de testes em diferentes versões e idiomas do Windows.
