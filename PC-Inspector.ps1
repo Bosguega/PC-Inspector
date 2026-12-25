@@ -543,7 +543,11 @@ function Format-StartupTaskTrigger {
             "SessionStateChangeTrigger" { $descriptions += "Mudança de estado da sessão"; break }
             "RegistrationTrigger" { $descriptions += "Registro da tarefa"; break }
             default {
-                $shortType = $type -replace '^MSFT_Task','' -replace 'Trigger
+                $shortType = $type -replace '^MSFT_Task','' -replace 'Trigger$',''
+                if (-not [string]::IsNullOrWhiteSpace($shortType)) {
+                    $descriptions += "Gatilho: $shortType"
+                }
+            }
         }
     }
     $descriptions = @($descriptions | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
@@ -803,7 +807,7 @@ function Get-StartupInventory {
                 Usuário = $principal
                 Estado = $stateLabel
                 Gatilho = Format-StartupTaskTrigger -Triggers $task.Triggers
-                Tipo de ação = (($actionTypes | Select-Object -Unique) -join "; ")
+                "Tipo de ação" = (($actionTypes | Select-Object -Unique) -join "; ")
                 Fabricante = $manufacturer
                 Assinatura = $signature
                 Executável = if ($executables.Count) { (($executables | Select-Object -Unique) -join " | ") } else { "—" }
@@ -1690,7 +1694,7 @@ function Get-StartupInventory {
                 Usuário = $principal
                 Estado = $stateLabel
                 Gatilho = Format-StartupTaskTrigger -Triggers $task.Triggers
-                Tipo de ação = (($actionTypes | Select-Object -Unique) -join "; ")
+                "Tipo de ação" = (($actionTypes | Select-Object -Unique) -join "; ")
                 Fabricante = $manufacturer
                 Assinatura = $signature
                 Executável = if ($executables.Count) { (($executables | Select-Object -Unique) -join " | ") } else { "—" }
