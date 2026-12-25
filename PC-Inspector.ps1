@@ -1181,6 +1181,147 @@ function Get-ServiceInventory {
     }
     return $rows
 }
+function Get-DriverInventory {
+    $rows = [System.Collections.Generic.List[object]]::new()
+
+    # Kernel and file-system drivers: evaluate the actual .sys file when its path is available.
+    try {
+        $systemDrivers = @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop)
+        foreach ($driver in $systemDrivers) {
+            $rawPath = [Environment]::ExpandEnvironmentVariables([string]$driver.PathName).Trim()
+            if ($rawPath -match '^"([^"]+)"') {
+                $driverPath = $Matches[1]
+            } elseif ($rawPath -match '(?i)^(.+?\.sys)(?:\s|$)') {
+                $driverPath = $Matches[1].Trim('"')
+            } elseif ($rawPath -match '(?i)^(.+?\.exe)(?:\s|$)') {
+                $driverPath = $Matches[1].Trim('"')
+            } else {
+                $driverPath = $rawPath.Trim('"')
+            }
+
+            $driverPath = $driverPath -replace '(?i)^\\SystemRoot', $env:SystemRoot
+            $driverPath = $driverPath -replace '(?i)^SystemRoot', $env:SystemRoot
+            $driverPath = $driverPath -replace '(?i)^\\\?\?\\', ''
+            if ($driverPath -match '^(?i)system32\\') { $driverPath = Join-Path $env:SystemRoot $driverPath }
+
+            $manufacturer = "Não identificado"
+            $version = ""
+            $signature = "Não avaliada: caminho indisponível"
+            $signer = ""
+            if ($driverPath -and (Test-Path -LiteralPath $driverPath -PathType Leaf)) {
+                try {
+                    $file = Get-Item -LiteralPath $driverPath -ErrorAction Stop
+                    if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
+                    if ($file.VersionInfo.FileVersion) { $version = [string]$file.VersionInfo.FileVersion }
+                } catch { }
+
+                if (-not $script:SignatureCache.ContainsKey($driverPath)) {
+                    try {
+                        $sig = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
+                        $script:SignatureCache[$driverPath] = if ($sig.Status -eq "Valid") {
+                            "Assinatura válida"
+                        } elseif ($sig.Status -eq "NotSigned") {
+                            "Não assinado"
+                        } else {
+                            "Assinatura: $($sig.Status)"
+                        }
+                    } catch { $script:SignatureCache[$driverPath] = "Não verificada" }
+                }
+                $signature = [string]$script:SignatureCache[$driverPath]
+                try {
+                    $cert = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
+                    if ($cert.SignerCertificate) {
+                        $signer = [string]$cert.SignerCertificate.GetNameInfo(
+                            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
+                            $false
+                        )
+                    }
+                } catch { }
+                if ($manufacturer -eq "Não identificado" -and $signer) { $manufacturer = $signer }
+            } elseif ($driverPath) {
+                $signature = "Não avaliada: arquivo não localizado"
+            }
+
+            $state = switch ([string]$driver.State) {
+                "Running" { "Em execução" }
+                "Stopped" { "Parado" }
+                "Paused" { "Pausado" }
+                default { [string]$driver.State }
+            }
+            $startMode = switch ([string]$driver.StartMode) {
+                "Boot" { "Inicialização (boot)" }
+                "System" { "Sistema" }
+                "Auto" { "Automático" }
+                "Manual" { "Manual" }
+                "Disabled" { "Desativado" }
+                default { [string]$driver.StartMode }
+            }
+
+            $rows.Add([pscustomobject]@{
+                Categoria = "Sistema/kernel"
+                Nome = [string]$driver.DisplayName
+                Dispositivo = ""
+                Estado = $state
+                Inicialização = $startMode
+                Fabricante = $manufacturer
+                Fornecedor = ""
+                Versão = $version
+                Assinatura = $signature
+                Signatário = $signer
+                Arquivo = if ($driverPath) { $driverPath } else { "Caminho não informado" }
+                INF = ""
+                Identificador = [string]$driver.Name
+                Detalhes = [string]$driver.PathName
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{
+            Categoria="Sistema/kernel";Nome="Consulta indisponível";Dispositivo="";Estado="";Inicialização=""
+            Fabricante="";Fornecedor="";Versão="";Assinatura="Não avaliada";Signatário="";Arquivo=""
+            INF="";Identificador="";Detalhes=$_.Exception.Message
+        })
+    }
+
+    # Plug and Play inventory reports package signing metadata separately from the live .sys file.
+    try {
+        $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
+        foreach ($driver in $pnpDrivers) {
+            $pnpSignature = if ($driver.IsSigned -eq $true) {
+                "Assinado (metadado PnP)"
+            } elseif ($driver.IsSigned -eq $false) {
+                "Não assinado (metadado PnP)"
+            } else {
+                "Não informado pelo Windows"
+            }
+
+            $rows.Add([pscustomobject]@{
+                Categoria = "Dispositivo (PnP)"
+                Nome = if ($driver.FriendlyName) { [string]$driver.FriendlyName } else { [string]$driver.DeviceName }
+                Dispositivo = [string]$driver.DeviceName
+                Estado = "Não consultado nesta classe"
+                Inicialização = ""
+                Fabricante = [string]$driver.Manufacturer
+                Fornecedor = [string]$driver.DriverProviderName
+                Versão = [string]$driver.DriverVersion
+                Assinatura = $pnpSignature
+                Signatário = [string]$driver.Signer
+                Arquivo = "Não fornecido por Win32_PnPSignedDriver"
+                INF = [string]$driver.InfName
+                Identificador = [string]$driver.DeviceID
+                Detalhes = if ($driver.DriverDate) { "Data do driver: $($driver.DriverDate)" } else { "" }
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{
+            Categoria="Dispositivo (PnP)";Nome="Consulta indisponível";Dispositivo="";Estado="";Inicialização=""
+            Fabricante="";Fornecedor="";Versão="";Assinatura="Não avaliada";Signatário="";Arquivo=""
+            INF="";Identificador="";Detalhes=$_.Exception.Message
+        })
+    }
+
+    return $rows | Sort-Object Categoria, Nome, Identificador
+}
+
 function Get-ProtectionSnapshot {
     $result = [ordered]@{
         "Microsoft Defender" = "Não foi possível consultar"
@@ -1272,7 +1413,7 @@ function Set-GridData {
     $Grid.DataSource = $table
 
     foreach ($column in $Grid.Columns) {
-        if ($column.Name -match "Caminho|Executável|Comando|Endereço remoto|Serviço|Contexto|Descrição") {
+        if ($column.Name -match "Caminho|Executável|Comando|Endereço remoto|Serviço|Contexto|Descrição|Dispositivo|Arquivo|Identificador") {
             # Fill distributes available space without imposing a minimum
             # that may exceed the current grid/client width.
             $column.AutoSizeMode = "Fill"
@@ -1362,7 +1503,8 @@ $tabUsers = [System.Windows.Forms.TabPage]::new("Usuários")
 $tabStartup = [System.Windows.Forms.TabPage]::new("Inicialização")
 $tabProtection = [System.Windows.Forms.TabPage]::new("Proteção")
 $tabServices = [System.Windows.Forms.TabPage]::new("Serviços")
-@($tabOverview,$tabNetwork,$tabProcesses,$tabUsers,$tabStartup,$tabProtection,$tabServices) | ForEach-Object { $_.BackColor = [System.Drawing.Color]::White; $tabs.TabPages.Add($_) }
+$tabDrivers = [System.Windows.Forms.TabPage]::new("Drivers")
+@($tabOverview,$tabNetwork,$tabProcesses,$tabUsers,$tabStartup,$tabProtection,$tabServices,$tabDrivers) | ForEach-Object { $_.BackColor = [System.Drawing.Color]::White; $tabs.TabPages.Add($_) }
 
 $overviewPanel = [System.Windows.Forms.Panel]::new()
 $overviewPanel.Dock = "Fill"
@@ -1407,6 +1549,7 @@ $gridUsers = New-Grid $tabUsers
 $gridStartup = New-Grid $tabStartup
 $gridProtection = New-Grid $tabProtection
 $gridServices = New-Grid $tabServices
+$gridDrivers = New-Grid $tabDrivers
 
 $status = [System.Windows.Forms.StatusStrip]::new()
 $statusLabel = [System.Windows.Forms.ToolStripStatusLabel]::new()
@@ -1565,6 +1708,7 @@ function Copy-CurrentTab {
                 { $_ -eq $tabStartup } { $gridStartup; break }
                 { $_ -eq $tabProtection } { $gridProtection; break }
                 { $_ -eq $tabServices } { $gridServices; break }
+                { $_ -eq $tabDrivers } { $gridDrivers; break }
             }
 
             if ($null -eq $grid -or $grid.Columns.Count -eq 0) {
@@ -1613,6 +1757,7 @@ function Refresh-All {
         Set-GridData $gridUsers (Get-UserInventory)
         Set-GridData $gridStartup (Get-StartupInventory)
         Set-GridData $gridServices (Get-ServiceInventory)
+        Set-GridData $gridDrivers (Get-DriverInventory)
         $protection = Get-ProtectionSnapshot
         Set-GridData $gridProtection @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
         Update-Overview
