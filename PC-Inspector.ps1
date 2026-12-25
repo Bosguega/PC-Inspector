@@ -8,6 +8,7 @@ Add-Type -AssemblyName System.Drawing
 
 $script:AppTitle = "PC Inspector"
 $script:SignatureCache = @{}
+$script:PublisherCache = @{}
 $script:StartupSignatureCache = @{}
 $script:LastRefresh = $null
 
@@ -28,6 +29,25 @@ function Get-ProcessContext {
     if ($Path -match '^[A-Za-z]:\\Windows\\') { return "Executável localizado na pasta do Windows" }
     if ($Path) { return "Caminho disponível; origem precisa ser avaliada" }
     return "Origem não confirmada (caminho indisponível)"
+}
+
+function Get-ExecutablePublisher {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
+    if ($script:PublisherCache.ContainsKey($Path)) { return [string]$script:PublisherCache[$Path] }
+
+    $publisher = ""
+    try {
+        $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        if ($signature.Status -eq "Valid" -and $signature.SignerCertificate) {
+            $publisher = [string]$signature.SignerCertificate.GetNameInfo(
+                [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
+                $false
+            )
+        }
+    } catch { }
+    $script:PublisherCache[$Path] = $publisher
+    return $publisher
 }
 
 function Get-SafeValue {
@@ -67,11 +87,23 @@ function Get-ProcessInventory {
             }
             $signature = $script:SignatureCache[$path]
         }
+        $context = Get-ProcessContext -Name $p.Name -ProcessId $p.ProcessId -Path $path
+        if ($path -and $signature -eq "Assinatura válida" -and $context -eq "Caminho disponível; origem precisa ser avaliada") {
+            $publisher = Get-ExecutablePublisher -Path $path
+            if ($publisher) {
+                if ($publisher -match '(?i)Microsoft|Google|Adobe|Brave|Valve|Epic Games|Electronic Arts|Blizzard|GOG|Proton|Gen Digital|AVG|Logitech|Epson|NVIDIA|OpenAI|Facebook Technologies|SafeNet|Ollama') {
+                    $context = "Aplicativo conhecido: $publisher"
+                } else {
+                    $context = "Fornecedor identificado: $publisher"
+                }
+            }
+        }
+
         [pscustomobject]@{
             Processo = $p.Name
             PID = $p.ProcessId
             "Uso de memória (MB)" = if ($p.WorkingSetSize) { [math]::Round($p.WorkingSetSize / 1MB, 1) } else { 0 }
-            Contexto = Get-ProcessContext -Name $p.Name -ProcessId $p.ProcessId -Path $path
+            Contexto = $context
             Assinatura = $signature
             Caminho = if ($path) { $path } else { "Caminho não acessível" }
         }
