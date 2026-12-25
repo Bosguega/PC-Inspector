@@ -110,3 +110,21 @@ Na aba Serviços, o Inspector consulta o cadastro do Windows sem iniciar, interr
 ## Escopo
 
 O PC Inspector é um painel local de consulta e triagem. Não substitui o Microsoft Defender, outro antivírus, ferramentas especializadas de resposta a incidentes ou uma análise forense. A ausência de alertas não garante que o computador esteja livre de ameaças.
+
+## Testes automatizados
+
+O projeto inclui testes simples das funções centrais de classificação de processos, identificação de faixas de endereços IP e censura de endpoints. Os testes não dependem do Pester nem instalam módulos adicionais.
+
+Na pasta raiz do projeto, execute:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\PC-Inspector.Tests.ps1
+```
+
+Também é possível executar com PowerShell 7:
+
+```powershell
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\PC-Inspector.Tests.ps1
+```
+
+O teste analisa a sintaxe do script principal e carrega somente as funções isoladas necessárias. Não abre a interface, não consulta inventários do Windows e não altera configurações ou arquivos do sistema. Um código de saída diferente de zero indica que houve falha em pelo menos um teste.

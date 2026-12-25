@@ -1,0 +1,183 @@
+﻿# PC Inspector - testes automatizados das funções puras
+# Compatível com Windows PowerShell 5.1 e PowerShell 7.
+# Não inicia a interface, não consulta o sistema e não altera arquivos do Windows.
+
+$ErrorActionPreference = "Stop"
+$script:Passed = 0
+$script:Failed = 0
+
+function Assert-Equal {
+    param(
+        [string]$Name,
+        $Expected,
+        $Actual
+    )
+
+    if ($Actual -cne $Expected) {
+        throw ("{0}: esperado <{1}>, recebido <{2}>" -f $Name, $Expected, $Actual)
+    }
+}
+
+function Invoke-Test {
+    param(
+        [string]$Name,
+        [scriptblock]$Test
+    )
+
+    try {
+        & $Test
+        $script:Passed++
+        Write-Host ("PASS  {0}" -f $Name) -ForegroundColor Green
+    } catch {
+        $script:Failed++
+        Write-Host ("FAIL  {0}: {1}" -f $Name, $_.Exception.Message) -ForegroundColor Red
+    }
+}
+
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$sourcePath = Join-Path $projectRoot "PC-Inspector.ps1"
+
+if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+    throw "PC-Inspector.ps1 não encontrado em: $sourcePath"
+}
+
+$tokens = $null
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $sourcePath,
+    [ref]$tokens,
+    [ref]$parseErrors
+)
+
+if ($parseErrors.Count -gt 0) {
+    $messages = @($parseErrors | ForEach-Object { $_.Message }) -join "; "
+    throw "O script principal contém erro(s) de sintaxe: $messages"
+}
+
+# Import only the functions under test. The WinForms interface and all
+# Windows inventory queries remain unloaded and are never executed.
+$functionsToLoad = @(
+    "Get-ProcessContext",
+    "Get-NetworkAddressScope",
+    "Mask-NetworkEndpoint"
+)
+
+foreach ($functionName in $functionsToLoad) {
+    $functionAst = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq $functionName
+    }, $true)
+
+    if ($null -eq $functionAst) {
+        throw "Função não encontrada no script principal: $functionName"
+    }
+
+    Invoke-Expression $functionAst.Extent.Text
+}
+
+# Get-ProcessContext
+Invoke-Test "Processo PID 4 é classificado como núcleo do Windows" {
+    Assert-Equal "PID 4" "Núcleo do Windows" (Get-ProcessContext -Name "System" -ProcessId 4 -Path "")
+}
+Invoke-Test "Processo central do Windows é reconhecido" {
+    Assert-Equal "LSASS" "Componente central do Windows" (Get-ProcessContext -Name "lsass.exe" -ProcessId 700 -Path "")
+}
+Invoke-Test "svchost é reconhecido como host de serviços" {
+    Assert-Equal "svchost" "Host de serviços do Windows" (Get-ProcessContext -Name "svchost.exe" -ProcessId 800 -Path "C:\Windows\System32\svchost.exe")
+}
+Invoke-Test "Executável na pasta Windows recebe contexto correspondente" {
+    Assert-Equal "Windows path" "Executável localizado na pasta do Windows" (Get-ProcessContext -Name "app.exe" -ProcessId 900 -Path "C:\Windows\System32\app.exe")
+}
+Invoke-Test "Executável fora da pasta Windows exige avaliação de origem" {
+    Assert-Equal "User path" "Caminho disponível; origem precisa ser avaliada" (Get-ProcessContext -Name "app.exe" -ProcessId 901 -Path "C:\Program Files\Vendor\app.exe")
+}
+Invoke-Test "Caminho indisponível não é classificado como ameaça" {
+    Assert-Equal "No path" "Origem não confirmada (caminho indisponível)" (Get-ProcessContext -Name "app.exe" -ProcessId 902 -Path "")
+}
+
+# Get-NetworkAddressScope
+Invoke-Test "IPv4 curinga representa todas as interfaces" {
+    Assert-Equal "IPv4 wildcard" "Todas as interfaces" (Get-NetworkAddressScope "0.0.0.0")
+}
+Invoke-Test "IPv6 curinga representa todas as interfaces" {
+    Assert-Equal "IPv6 wildcard" "Todas as interfaces" (Get-NetworkAddressScope "::")
+}
+Invoke-Test "IPv4 loopback é reconhecido" {
+    Assert-Equal "IPv4 loopback" "Loopback" (Get-NetworkAddressScope "127.0.0.1")
+}
+Invoke-Test "IPv6 loopback é reconhecido" {
+    Assert-Equal "IPv6 loopback" "Loopback" (Get-NetworkAddressScope "::1")
+}
+Invoke-Test "Faixa privada 10/8 é reconhecida" {
+    Assert-Equal "10/8" "Privado (rede local)" (Get-NetworkAddressScope "10.20.30.40")
+}
+Invoke-Test "Limite inferior privado 172.16 é reconhecido" {
+    Assert-Equal "172.16" "Privado (rede local)" (Get-NetworkAddressScope "172.16.0.1")
+}
+Invoke-Test "Limite superior privado 172.31 é reconhecido" {
+    Assert-Equal "172.31" "Privado (rede local)" (Get-NetworkAddressScope "172.31.255.254")
+}
+Invoke-Test "172.32 não é classificado como privado" {
+    Assert-Equal "172.32" "Externo" (Get-NetworkAddressScope "172.32.0.1")
+}
+Invoke-Test "Faixa privada 192.168/16 é reconhecida" {
+    Assert-Equal "192.168" "Privado (rede local)" (Get-NetworkAddressScope "192.168.1.10")
+}
+Invoke-Test "IPv4 link-local é reconhecido" {
+    Assert-Equal "IPv4 link-local" "Link-local" (Get-NetworkAddressScope "169.254.10.20")
+}
+Invoke-Test "Multicast IPv4 é classificado como especial/reservado" {
+    Assert-Equal "Multicast" "Especial/reservado" (Get-NetworkAddressScope "224.0.0.1")
+}
+Invoke-Test "IPv4 público é classificado como externo" {
+    Assert-Equal "Public IPv4" "Externo" (Get-NetworkAddressScope "8.8.8.8")
+}
+Invoke-Test "IPv6 unique-local é reconhecido como privado" {
+    Assert-Equal "IPv6 ULA" "Privado (rede local)" (Get-NetworkAddressScope "fc00::1")
+}
+Invoke-Test "IPv6 link-local é reconhecido" {
+    Assert-Equal "IPv6 link-local" "Link-local" (Get-NetworkAddressScope "fe80::1")
+}
+Invoke-Test "Endereço inválido não é classificado" {
+    Assert-Equal "Invalid address" "Não identificado" (Get-NetworkAddressScope "endereco-invalido")
+}
+Invoke-Test "Endereço vazio não é classificado" {
+    Assert-Equal "Empty address" "Não identificado" (Get-NetworkAddressScope "")
+}
+
+# Mask-NetworkEndpoint
+Invoke-Test "Endpoint vazio permanece vazio" {
+    Assert-Equal "Empty endpoint" "" (Mask-NetworkEndpoint "")
+}
+Invoke-Test "Marcador de ausência permanece inalterado" {
+    Assert-Equal "Dash endpoint" "—" (Mask-NetworkEndpoint "—")
+}
+Invoke-Test "IPv4 privado mantém os três primeiros octetos e a porta" {
+    Assert-Equal "Private IPv4 mask" "192.168.1.*:443" (Mask-NetworkEndpoint "192.168.1.25:443")
+}
+Invoke-Test "IPv4 público mascara os dois últimos octetos e mantém a porta" {
+    Assert-Equal "Public IPv4 mask" "8.8.*.*:53" (Mask-NetworkEndpoint "8.8.8.8:53")
+}
+Invoke-Test "IPv4 loopback permanece visível" {
+    Assert-Equal "Loopback endpoint" "127.0.0.1:80" (Mask-NetworkEndpoint "127.0.0.1:80")
+}
+Invoke-Test "IPv4 curinga permanece visível" {
+    Assert-Equal "Wildcard endpoint" "0.0.0.0:8080" (Mask-NetworkEndpoint "0.0.0.0:8080")
+}
+Invoke-Test "IPv6 loopback permanece visível" {
+    Assert-Equal "IPv6 loopback endpoint" "[::1]:443" (Mask-NetworkEndpoint "[::1]:443")
+}
+Invoke-Test "IPv6 público mascara os quatro grupos finais e mantém a porta" {
+    Assert-Equal "IPv6 public mask" "[2001:0db8:85a3:0000:****:****:****:****]:443" (Mask-NetworkEndpoint "[2001:db8:85a3::8a2e:370:7334]:443")
+}
+
+Write-Host ""
+Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
+Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
+
+if ($script:Failed -gt 0) {
+    exit 1
+}
+
+exit 0
