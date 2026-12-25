@@ -1287,7 +1287,17 @@ function Get-DriverInventory {
     # DISM provides the installed package's signing classification. Query once and cache catalog checks.
     $packageMap = @{}
     $catalogCache = @{}
+    $pnpEntityMap = @{}
     $dismAvailable = $false
+
+    # Enrich PnP driver records with the device entity exposed by Windows.
+    # This is an optional metadata source; failure must not affect signature assessment.
+    try {
+        foreach ($entity in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)) {
+            $entityId = [string]$entity.DeviceID
+            if ($entityId) { $pnpEntityMap[$entityId] = $entity }
+        }
+    } catch { }
     try {
         $installedPackages = @(Get-WindowsDriver -Online -All -ErrorAction Stop)
         foreach ($package in $installedPackages) {
@@ -1300,6 +1310,8 @@ function Get-DriverInventory {
     try {
         $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
         foreach ($driver in $pnpDrivers) {
+            $deviceId = [string]$driver.DeviceID
+            $entityInfo = if ($deviceId -and $pnpEntityMap.ContainsKey($deviceId)) { $pnpEntityMap[$deviceId] } else { $null }
             $infName = [string]$driver.InfName
             $packageInfo = $null
             $packageSignature = if ($dismAvailable) { "Pacote não localizado no DISM" } else { "Não consultada: DISM indisponível" }
@@ -1368,14 +1380,24 @@ function Get-DriverInventory {
             $details = [System.Collections.Generic.List[string]]::new()
             if ($driver.DriverDate) { $details.Add("Data do driver: $($driver.DriverDate)") }
             if ($packageDetails) { $details.Add($packageDetails) }
+            if ($entityInfo) {
+                if ($entityInfo.Status) { $details.Add("Status do dispositivo: $($entityInfo.Status)") }
+                if ($null -ne $entityInfo.ConfigManagerErrorCode) {
+                    $details.Add("Código de configuração: $($entityInfo.ConfigManagerErrorCode)")
+                }
+            }
+
+            $friendlyName = if ($driver.FriendlyName) { [string]$driver.FriendlyName } elseif ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($entityInfo.Name) { [string]$entityInfo.Name } else { "" }
+            $deviceName = if ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($entityInfo.Name) { [string]$entityInfo.Name } else { "" }
+            $manufacturerName = if ($driver.Manufacturer) { [string]$driver.Manufacturer } elseif ($entityInfo.Manufacturer) { [string]$entityInfo.Manufacturer } else { "" }
 
             $rows.Add([pscustomobject]@{
                 Categoria = "Dispositivo (PnP)"
-                Nome = if ($driver.FriendlyName) { [string]$driver.FriendlyName } else { [string]$driver.DeviceName }
-                Dispositivo = [string]$driver.DeviceName
-                Estado = "Não consultado nesta classe"
+                Nome = $friendlyName
+                Dispositivo = $deviceName
+                Estado = if ($entityInfo) { "Consultado via Win32_PnPEntity" } else { "Não consultado: entidade PnP indisponível" }
                 Inicialização = ""
-                Fabricante = [string]$driver.Manufacturer
+                Fabricante = $manufacturerName
                 Fornecedor = [string]$driver.DriverProviderName
                 Versão = [string]$driver.DriverVersion
                 Assinatura = $pnpSignature
