@@ -1018,13 +1018,22 @@ function Get-ServiceInventory {
                 $serviceDll = [string](Get-ItemProperty -LiteralPath "$serviceKey\Parameters" -Name ServiceDll -ErrorAction SilentlyContinue).ServiceDll
             } catch { }
 
+            # Windows services may store ServiceDll either under Parameters or directly on the service key.
+            if ([string]::IsNullOrWhiteSpace($serviceDll) -and $registryData) {
+                $serviceDll = [string]$registryData.ServiceDll
+            }
+
             # Per-user service instances store their shared ServiceDll on the base key.
             # Only remove the standard eight-hex-character instance suffix.
             if ([string]::IsNullOrWhiteSpace($serviceDll) -and [string]$service.Name -match '^(?<BaseName>.+)_[0-9a-fA-F]{8}$') {
                 $baseServiceName = $Matches.BaseName
                 $baseServiceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$baseServiceName"
                 try {
-                    $baseServiceDll = [string](Get-ItemProperty -LiteralPath "$baseServiceKey\Parameters" -Name ServiceDll -ErrorAction Stop).ServiceDll
+                    $baseServiceDll = [string](Get-ItemProperty -LiteralPath "$baseServiceKey\Parameters" -Name ServiceDll -ErrorAction SilentlyContinue).ServiceDll
+                    if ([string]::IsNullOrWhiteSpace($baseServiceDll)) {
+                        $baseServiceData = Get-ItemProperty -LiteralPath $baseServiceKey -ErrorAction Stop
+                        $baseServiceDll = [string]$baseServiceData.ServiceDll
+                    }
                     if (-not [string]::IsNullOrWhiteSpace($baseServiceDll)) { $serviceDll = $baseServiceDll }
                 } catch { }
             }
