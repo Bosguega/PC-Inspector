@@ -1316,6 +1316,28 @@ function Get-DriverInventory {
         }
     }
 
+    # Query print queues once. Their names are used only to suppress legacy
+    # Win32_PnPSignedDriver pseudo-rows that duplicate logical print queues.
+    # If PrintManagement is unavailable, the original PnP inventory is preserved.
+    $printerQueues = @()
+    $printerQueueNameMap = @{}
+    $printerQueueQuerySucceeded = $false
+    $printerQueueQueryError = "Consulta de filas de impressão indisponível."
+    $getPrinterCommand = Get-Command Get-Printer -ErrorAction SilentlyContinue
+    $getPrinterDriverCommand = Get-Command Get-PrinterDriver -ErrorAction SilentlyContinue
+    if ($getPrinterCommand -and $getPrinterDriverCommand) {
+        try {
+            $printerQueues = @(Get-Printer -ErrorAction Stop)
+            foreach ($queue in $printerQueues) {
+                $queueName = [string]$queue.Name
+                if ($queueName) { $printerQueueNameMap[$queueName] = $true }
+            }
+            $printerQueueQuerySucceeded = $true
+        } catch {
+            $printerQueueQueryError = [string]$_.Exception.Message
+        }
+    }
+
     # Build a single lookup of PnP entities as a second metadata source.
     $pnpEntityMap = @{}
     try {
@@ -1333,6 +1355,13 @@ function Get-DriverInventory {
         }
         foreach ($driver in $pnpDrivers) {
             $deviceId = [string]$driver.DeviceID
+            # Older Windows WMI records may expose a printer queue name as a
+            # fake DeviceID. The matching PrintManagement queue is represented
+            # separately below, so omit only this exact non-PnP duplicate.
+            if ($printerQueueQuerySucceeded -and $deviceId -and
+                -not $deviceId.Contains("\") -and $printerQueueNameMap.ContainsKey($deviceId)) {
+                continue
+            }
             $deviceProperties = @{}
             $pnpEntity = $null
             if ($deviceId -and $pnpEntityMap.ContainsKey($deviceId)) {
@@ -1532,8 +1561,6 @@ function Get-DriverInventory {
     # Printer queues are logical print endpoints, not physical PnP devices.
     # Enrich them through the PrintManagement subsystem without conflating
     # queue metadata with the device inventory above.
-    $getPrinterCommand = Get-Command Get-Printer -ErrorAction SilentlyContinue
-    $getPrinterDriverCommand = Get-Command Get-PrinterDriver -ErrorAction SilentlyContinue
     if ($getPrinterCommand -and $getPrinterDriverCommand) {
         try {
             $printerDriverMap = @{}
@@ -1541,7 +1568,8 @@ function Get-DriverInventory {
                 if ($printerDriver.Name) { $printerDriverMap[[string]$printerDriver.Name] = $printerDriver }
             }
 
-            foreach ($printer in @(Get-Printer -ErrorAction Stop)) {
+            if (-not $printerQueueQuerySucceeded) { throw $printerQueueQueryError }
+            foreach ($printer in $printerQueues) {
                 $driverName = [string]$printer.DriverName
                 $printDriver = if ($driverName -and $printerDriverMap.ContainsKey($driverName)) {
                     $printerDriverMap[$driverName]
