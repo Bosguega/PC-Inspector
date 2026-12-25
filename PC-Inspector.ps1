@@ -1012,11 +1012,657 @@ function Get-ServiceInventory {
             $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$($service.Name)"
             $registryImagePath = ""
             $serviceDll = ""
+            $serviceDllSource = ""
             try {
                 $registryData = Get-ItemProperty -LiteralPath $serviceKey -ErrorAction Stop
                 $registryImagePath = [string]$registryData.ImagePath
                 $serviceDll = [string](Get-ItemProperty -LiteralPath "$serviceKey\Parameters" -Name ServiceDll -ErrorAction SilentlyContinue).ServiceDll
+                if (-not [string]::IsNullOrWhiteSpace($serviceDll)) {
+                    $serviceDllSource = [string]$service.Name
+                }
             } catch { }
+
+            # Per-user service instances use a suffixed service name, while
+            # the shared ServiceDll configuration is stored on the base key.
+            # Resolve only the standard eight-hex-character instance suffix;
+            # never infer a DLL from the svchost host executable.
+            if ([string]::IsNullOrWhiteSpace($serviceDll) -and [string]$service.Name -match '^(?<BaseName>.+)_[0-9a-fA-F]{8}
+            if ([string]::IsNullOrWhiteSpace($rawPath)) { $rawPath = $registryImagePath }
+            $rawPath = [Environment]::ExpandEnvironmentVariables($rawPath).Trim()
+            $serviceDll = [Environment]::ExpandEnvironmentVariables($serviceDll).Trim()
+            $rawPath = $rawPath -replace '(?i)^\\SystemRoot', $env:SystemRoot
+            $serviceDll = $serviceDll -replace '(?i)^\\SystemRoot', $env:SystemRoot
+            $rawPath = $rawPath -replace '^\\\?\?\\', ''
+            $serviceDll = $serviceDll -replace '^\\\?\?\\', ''
+
+            $executable = ""
+            if ($rawPath -match '^"([^"]+)"') {
+                $executable = $Matches[1]
+            } elseif ($rawPath -match '(?i)^(.+?\.exe)(?:\s|$)') {
+                $executable = $Matches[1].Trim('"')
+            } elseif ($rawPath -match '(?i)^(.+?\.sys)(?:\s|$)') {
+                $executable = $Matches[1].Trim('"')
+            }
+
+            $isSharedHost = $executable -match '(?i)\\svchost\.exe$'
+            $targetPath = if ($isSharedHost) { $serviceDll } else { $executable }
+            $targetKind = if ($isSharedHost) { "DLL do serviço" } elseif ($executable) { "Executável do serviço" } else { "Arquivo do serviço não identificado" }
+            $manufacturer = "Não identificado"
+            $signature = "Arquivo do serviço não identificado"
+            $hostSignature = "Não aplicável"
+            $context = "Consulta limitada: arquivo real do serviço não identificado"
+
+            # A assinatura do svchost.exe autentica somente o host.
+            # Para serviços hospedados, a DLL configurada em ServiceDll é avaliada separadamente.
+            if ($isSharedHost -and $executable -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
+                if (-not $script:SignatureCache.ContainsKey($executable)) {
+                    try {
+                        $hostSig = Get-AuthenticodeSignature -LiteralPath $executable -ErrorAction Stop
+                        $script:SignatureCache[$executable] = if ($hostSig.Status -eq "Valid") { "Assinatura válida" } elseif ($hostSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($hostSig.Status)" }
+                    } catch { $script:SignatureCache[$executable] = "Não verificada" }
+                }
+                $hostSignature = [string]$script:SignatureCache[$executable]
+            } elseif ($executable -and -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+                $hostSignature = "Arquivo do host não localizado"
+            }
+
+            if ($targetPath -and (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+                try {
+                    $targetFile = Get-Item -LiteralPath $targetPath -ErrorAction Stop
+                    if ($targetFile.VersionInfo.CompanyName) { $manufacturer = [string]$targetFile.VersionInfo.CompanyName }
+                } catch { }
+
+                if (-not $script:SignatureCache.ContainsKey($targetPath)) {
+                    try {
+                        $targetSig = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
+                        $script:SignatureCache[$targetPath] = if ($targetSig.Status -eq "Valid") { "Assinatura válida" } elseif ($targetSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($targetSig.Status)" }
+                    } catch { $script:SignatureCache[$targetPath] = "Não verificada" }
+                }
+                $signature = [string]$script:SignatureCache[$targetPath]
+
+                if ($manufacturer -eq "Não identificado") {
+                    try {
+                        $targetCertificate = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
+                        if ($targetCertificate.SignerCertificate) {
+                            $certificateName = [string]$targetCertificate.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+                            if (-not [string]::IsNullOrWhiteSpace($certificateName)) { $manufacturer = $certificateName.Trim() }
+                        }
+                    } catch { }
+                }
+
+                if ($manufacturer -match '(?i)Microsoft|Windows') {
+                    $context = "Componente do Windows"
+                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton|OpenAI|GOG|Facebook Technologies|SafeNet') {
+                    $context = "Aplicativo conhecido"
+                } elseif ($targetPath -match '^[A-Za-z]:\\Windows\\') {
+                    $context = "Arquivo localizado na pasta do Windows"
+                } elseif ($signature -eq "Assinatura válida") {
+                    $context = "Arquivo assinado; fabricante não reconhecido"
+                } elseif ($signature -eq "Não assinado") {
+                    $context = "Arquivo sem assinatura digital; origem precisa ser avaliada"
+                } else {
+                    $context = "Arquivo localizado; assinatura não confirmada"
+                }
+                if ($isSharedHost) { $context = "Serviço hospedado; DLL avaliada separadamente — $context" }
+            } elseif ($targetPath) {
+                $signature = "Arquivo do serviço não localizado"
+                $context = "Caminho configurado, mas arquivo real do serviço não localizado"
+            } elseif ($isSharedHost) {
+                $signature = "Não avaliada: DLL do serviço não identificada"
+                $context = "Host svchost identificado; ServiceDll não localizada — assinatura do host não representa a DLL"
+            } elseif ($executable) {
+                $signature = "Executável do serviço não localizado"
+                $context = "Caminho do executável não pôde ser resolvido"
+            }
+
+            $startMode = switch ([string]$service.StartMode) {
+                "Auto" { "Automático" }
+                "Manual" { "Manual" }
+                "Disabled" { "Desativado" }
+                "Boot" { "Inicialização (driver)" }
+                "System" { "Sistema (driver)" }
+                "Unknown" { "Não identificado" }
+                default {
+                    if ([string]::IsNullOrWhiteSpace([string]$service.StartMode)) { "Não identificado" }
+                    else { [string]$service.StartMode }
+                }
+            }
+            if ($service.StartMode -eq "Auto") {
+                try {
+                    $delayed = (Get-ItemProperty -LiteralPath $serviceKey -Name DelayedAutoStart -ErrorAction SilentlyContinue).DelayedAutoStart
+                    if ($delayed -eq 1) { $startMode = "Automático (atraso)" }
+                } catch { }
+            }
+            $serviceType = if ([string]$service.ServiceType -match '(?i)kernel|file system') { "Driver/sistema" } else { "Serviço" }
+            $serviceState = switch ([string]$service.State) {
+                "Running" { "Em execução" }
+                "Stopped" { "Parado" }
+                "Start Pending" { "Iniciando" }
+                "Stop Pending" { "Parando" }
+                "Paused" { "Pausado" }
+                "Pause Pending" { "Pausando" }
+                "Continue Pending" { "Retomando" }
+                default { [string]$service.State }
+            }
+            $details = $rawPath
+            if ($serviceDll) {
+                $dllNote = if ($serviceDllSource -and $serviceDllSource -ne [string]$service.Name) {
+                    "DLL configurada na chave-base $serviceDllSource"
+                } else {
+                    "DLL configurada"
+                }
+                $details = ($details + " | " + $dllNote + ": " + $serviceDll).Trim(" |")
+            }
+
+            $rows.Add([pscustomobject]@{
+                Serviço = [string]$service.Name
+                Nome = [string]$service.DisplayName
+                Tipo = $serviceType
+                Estado = $serviceState
+                Inicialização = $startMode
+                Usuário = [string]$service.StartName
+                PID = [string]$service.ProcessId
+                Fabricante = $manufacturer
+                Assinatura = $signature
+                "Assinatura do host" = $hostSignature
+                "Arquivo avaliado" = if ($targetPath) { $targetPath } else { "Não identificado" }
+                Executável = if ($executable) { $executable } elseif ($serviceDll) { "DLL do serviço: $serviceDll" } else { "Executável não identificado" }
+                Contexto = $context
+                Detalhes = $details
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Assinatura="";"Assinatura do host"="";"Arquivo avaliado"="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
+    }
+    return $rows
+}
+function Get-ProtectionSnapshot {
+    $result = [ordered]@{
+        "Microsoft Defender" = "Não foi possível consultar"
+        "Proteção em tempo real" = "Não disponível"
+        "Assinaturas do Defender" = "Não disponível"
+        "Firewall (Domínio)" = "Não disponível"
+        "Firewall (Privado)" = "Não disponível"
+        "Firewall (Público)" = "Não disponível"
+        "Detecções recentes" = "Não disponível"
+    }
+    try {
+        $d = Get-MpComputerStatus -ErrorAction Stop
+        $result["Microsoft Defender"] = if ($d.AMServiceEnabled) { "Serviço ativo" } else { "Serviço inativo" }
+        $result["Proteção em tempo real"] = if ($d.RealTimeProtectionEnabled) { "Ativada" } else { "Desativada" }
+        $result["Assinaturas do Defender"] = $d.AntivirusSignatureLastUpdated
+    } catch { }
+    try {
+        Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
+            $result["Firewall ($($_.Name))"] = if ($_.Enabled) { "Ativado" } else { "Desativado" }
+        }
+    } catch { }
+    try {
+        $threats = @(Get-MpThreatDetection -ErrorAction Stop)
+        $result["Detecções recentes"] = if ($threats.Count) { "$($threats.Count) registro(s) encontrado(s)" } else { "Nenhuma detecção registrada" }
+    } catch { }
+    return [pscustomobject]$result
+}
+
+function New-Grid {
+    param([System.Windows.Forms.TabPage]$Page)
+    $grid = [System.Windows.Forms.DataGridView]::new()
+    $grid.Dock = "Fill"
+    $grid.ReadOnly = $true
+    $grid.AllowUserToAddRows = $false
+    $grid.AllowUserToDeleteRows = $false
+    $grid.AllowUserToResizeRows = $false
+    $grid.MultiSelect = $false
+    $grid.SelectionMode = "FullRowSelect"
+    $grid.AutoSizeColumnsMode = "DisplayedCells"
+    $grid.BackgroundColor = [System.Drawing.Color]::White
+    $grid.BorderStyle = "None"
+    $grid.RowHeadersVisible = $false
+    $grid.EnableHeadersVisualStyles = $false
+    $grid.ColumnHeadersDefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(238,242,247)
+    $grid.ColumnHeadersDefaultCellStyle.ForeColor = [System.Drawing.Color]::FromArgb(45,55,72)
+    $grid.ColumnHeadersDefaultCellStyle.Font = [System.Drawing.Font]::new("Segoe UI",9,[System.Drawing.FontStyle]::Bold)
+    $grid.DefaultCellStyle.Font = [System.Drawing.Font]::new("Segoe UI",9)
+    $grid.DefaultCellStyle.SelectionBackColor = [System.Drawing.Color]::FromArgb(220,235,250)
+    $grid.DefaultCellStyle.SelectionForeColor = [System.Drawing.Color]::FromArgb(25,35,50)
+    $Page.Controls.Add($grid)
+    return $grid
+}
+
+function Set-GridData {
+    param($Grid, $Data)
+
+    # DataGridView binds more reliably to a DataTable than to PowerShell's
+    # automatically generated arrays of PSCustomObject instances.
+    $table = [System.Data.DataTable]::new()
+    $items = @($Data)
+
+    if ($items.Count -gt 0 -and $null -ne $items[0]) {
+        $properties = @($items[0].PSObject.Properties | Where-Object {
+            $_.MemberType -in @("NoteProperty", "Property", "AliasProperty")
+        })
+
+        foreach ($property in $properties) {
+            [void]$table.Columns.Add([string]$property.Name, [string])
+        }
+
+        foreach ($item in $items) {
+            $row = $table.NewRow()
+            foreach ($property in $properties) {
+                $value = $item.PSObject.Properties[$property.Name].Value
+                if ($null -eq $value) {
+                    $row[$property.Name] = ""
+                } elseif ($value -is [datetime]) {
+                    $row[$property.Name] = $value.ToString("dd/MM/yyyy HH:mm:ss")
+                } else {
+                    $row[$property.Name] = [string]$value
+                }
+            }
+            [void]$table.Rows.Add($row)
+        }
+    }
+
+    $Grid.AutoGenerateColumns = $true
+    $Grid.DataSource = $null
+    $Grid.DataSource = $table
+
+    foreach ($column in $Grid.Columns) {
+        if ($column.Name -match "Caminho|Executável|Comando|Endereço remoto|Serviço|Contexto|Descrição") {
+            # Fill distributes available space without imposing a minimum
+            # that may exceed the current grid/client width.
+            $column.AutoSizeMode = "Fill"
+        }
+    }
+}
+
+$form = [System.Windows.Forms.Form]::new()
+$form.Text = "$script:AppTitle — diagnóstico local do Windows"
+$form.Size = [System.Drawing.Size]::new(1180,760)
+$form.MinimumSize = [System.Drawing.Size]::new(900,600)
+$form.StartPosition = "CenterScreen"
+$form.BackColor = [System.Drawing.Color]::FromArgb(246,248,251)
+$form.Font = [System.Drawing.Font]::new("Segoe UI",9)
+
+$header = [System.Windows.Forms.Panel]::new()
+$header.Dock = "Top"
+$header.Height = 82
+$header.BackColor = [System.Drawing.Color]::FromArgb(29,45,67)
+$heading = [System.Windows.Forms.Label]::new()
+$heading.Text = "PC Inspector"
+$heading.ForeColor = [System.Drawing.Color]::White
+$heading.Font = [System.Drawing.Font]::new("Segoe UI",19,[System.Drawing.FontStyle]::Bold)
+$heading.Location = [System.Drawing.Point]::new(22,10)
+$heading.AutoSize = $true
+$header.Controls.Add($heading)
+
+$subheading = [System.Windows.Forms.Label]::new()
+$subheading.Text = "Visão local de processos, rede e proteção — modo somente leitura"
+$subheading.ForeColor = [System.Drawing.Color]::FromArgb(205,215,228)
+$subheading.Location = [System.Drawing.Point]::new(25,49)
+$subheading.AutoSize = $true
+$header.Controls.Add($subheading)
+
+$headerActions = [System.Windows.Forms.FlowLayoutPanel]::new()
+$headerActions.Dock = "Right"
+$headerActions.Width = 410
+$headerActions.Height = 82
+$headerActions.FlowDirection = "RightToLeft"
+$headerActions.WrapContents = $false
+$headerActions.Padding = [System.Windows.Forms.Padding]::new(10,22,12,0)
+$headerActions.BackColor = [System.Drawing.Color]::Transparent
+
+$refreshAll = [System.Windows.Forms.Button]::new()
+$refreshAll.Text = "Atualizar tudo"
+$refreshAll.Size = [System.Drawing.Size]::new(118,34)
+$refreshAll.Margin = [System.Windows.Forms.Padding]::new(5,0,0,0)
+$refreshAll.BackColor = [System.Drawing.Color]::FromArgb(65,130,190)
+$refreshAll.ForeColor = [System.Drawing.Color]::White
+$refreshAll.FlatStyle = "Flat"
+$refreshAll.FlatAppearance.BorderSize = 0
+[void]$headerActions.Controls.Add($refreshAll)
+
+$copyTab = [System.Windows.Forms.Button]::new()
+$adminButton = [System.Windows.Forms.Button]::new()
+$adminButton.Text = "Executar como admin"
+$adminButton.Size = [System.Drawing.Size]::new(138,34)
+$adminButton.Margin = [System.Windows.Forms.Padding]::new(0,0,5,0)
+$adminButton.BackColor = [System.Drawing.Color]::FromArgb(105,90,135)
+$adminButton.ForeColor = [System.Drawing.Color]::White
+$adminButton.FlatStyle = "Flat"
+$adminButton.FlatAppearance.BorderSize = 0
+[void]$headerActions.Controls.Add($adminButton)
+
+$copyTab.Text = "Copiar aba"
+$copyTab.Size = [System.Drawing.Size]::new(118,34)
+$copyTab.Margin = [System.Windows.Forms.Padding]::new(0,0,5,0)
+$copyTab.BackColor = [System.Drawing.Color]::FromArgb(80,105,135)
+$copyTab.ForeColor = [System.Drawing.Color]::White
+$copyTab.FlatStyle = "Flat"
+$copyTab.FlatAppearance.BorderSize = 0
+[void]$headerActions.Controls.Add($copyTab)
+[void]$header.Controls.Add($headerActions)
+$headerActions.BringToFront()
+
+$tabs = [System.Windows.Forms.TabControl]::new()
+$tabs.Dock = "Fill"
+$tabs.Font = [System.Drawing.Font]::new("Segoe UI",9)
+$form.Controls.Add($tabs)
+$tabs.SendToBack()
+$form.Controls.Add($header)
+
+$tabOverview = [System.Windows.Forms.TabPage]::new("Visão geral")
+$tabNetwork = [System.Windows.Forms.TabPage]::new("Rede")
+$tabProcesses = [System.Windows.Forms.TabPage]::new("Processos")
+$tabUsers = [System.Windows.Forms.TabPage]::new("Usuários")
+$tabStartup = [System.Windows.Forms.TabPage]::new("Inicialização")
+$tabProtection = [System.Windows.Forms.TabPage]::new("Proteção")
+$tabServices = [System.Windows.Forms.TabPage]::new("Serviços")
+@($tabOverview,$tabNetwork,$tabProcesses,$tabUsers,$tabStartup,$tabProtection,$tabServices) | ForEach-Object { $_.BackColor = [System.Drawing.Color]::White; $tabs.TabPages.Add($_) }
+
+$overviewPanel = [System.Windows.Forms.Panel]::new()
+$overviewPanel.Dock = "Fill"
+$overviewPanel.Padding = [System.Windows.Forms.Padding]::new(18)
+$tabOverview.Controls.Add($overviewPanel)
+
+$machineLabel = [System.Windows.Forms.Label]::new()
+$machineLabel.Text = "Preparando diagnóstico..."
+$machineLabel.Font = [System.Drawing.Font]::new("Segoe UI",13,[System.Drawing.FontStyle]::Bold)
+$machineLabel.Location = [System.Drawing.Point]::new(20,18)
+$machineLabel.AutoSize = $true
+$overviewPanel.Controls.Add($machineLabel)
+
+$summaryLabel = [System.Windows.Forms.Label]::new()
+$summaryLabel.Text = "Clique em Atualizar tudo para coletar as informações."
+$summaryLabel.Location = [System.Drawing.Point]::new(22,52)
+$summaryLabel.Size = [System.Drawing.Size]::new(1050,48)
+$overviewPanel.Controls.Add($summaryLabel)
+
+$alertTitle = [System.Windows.Forms.Label]::new()
+$alertTitle.Text = "Pontos que merecem atenção"
+$alertTitle.Font = [System.Drawing.Font]::new("Segoe UI",11,[System.Drawing.FontStyle]::Bold)
+$alertTitle.Location = [System.Drawing.Point]::new(22,115)
+$alertTitle.AutoSize = $true
+$overviewPanel.Controls.Add($alertTitle)
+
+$alerts = [System.Windows.Forms.TextBox]::new()
+$alerts.Location = [System.Drawing.Point]::new(22,148)
+$alerts.Size = [System.Drawing.Size]::new(1080,390)
+$alerts.Anchor = "Top,Bottom,Left,Right"
+$alerts.Font = [System.Drawing.Font]::new("Segoe UI",10)
+$alerts.Multiline = $true
+$alerts.ReadOnly = $true
+$alerts.WordWrap = $true
+$alerts.ScrollBars = "Vertical"
+$alerts.BorderStyle = "FixedSingle"
+$overviewPanel.Controls.Add($alerts)
+
+$gridNetwork = New-Grid $tabNetwork
+$gridProcesses = New-Grid $tabProcesses
+$gridUsers = New-Grid $tabUsers
+$gridStartup = New-Grid $tabStartup
+$gridProtection = New-Grid $tabProtection
+$gridServices = New-Grid $tabServices
+
+$status = [System.Windows.Forms.StatusStrip]::new()
+$statusLabel = [System.Windows.Forms.ToolStripStatusLabel]::new()
+$statusLabel.Text = "Pronto. As consultas podem ser limitadas sem privilégios de administrador."
+[void]$status.Items.Add($statusLabel)
+$form.Controls.Add($status)
+
+function Update-Overview {
+    $computer = $env:COMPUTERNAME
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $machineLabel.Text = "$computer  •  $env:USERNAME"
+    if ($os) {
+        $summaryLabel.Text = "$($os.Caption) | Versão $($os.Version) | Verificação: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')"
+    }
+
+    $alerts.Clear()
+    $findings = [System.Collections.Generic.List[string]]::new()
+    $checksAvailable = 0
+    $checksOk = 0
+    $attentionCount = 0
+    $investigateCount = 0
+
+    # Defender: a disabled real-time protection is worth checking, but may be
+    # expected when another antivirus product is managing protection.
+    try {
+        $defender = Get-MpComputerStatus -ErrorAction Stop
+        $checksAvailable++
+        if ($defender.AMServiceEnabled -and $defender.RealTimeProtectionEnabled) {
+            $checksOk++
+            $findings.Add("NORMAL | Microsoft Defender: serviço ativo e proteção em tempo real ativada.")
+        } else {
+            $details = [System.Collections.Generic.List[string]]::new()
+            if (-not $defender.AMServiceEnabled) { $details.Add("serviço do Defender inativo") }
+            if (-not $defender.RealTimeProtectionEnabled) { $details.Add("proteção em tempo real desativada") }
+
+            # Security Center registration is a useful clue that another antivirus
+            # product is installed, but does not by itself prove that it is active.
+            $otherAntivirus = @()
+            try {
+                $otherAntivirus = @(Get-CimInstance -Namespace "root/SecurityCenter2" -ClassName AntiVirusProduct -ErrorAction Stop |
+                    Where-Object { $_.displayName -and $_.displayName -notmatch "Microsoft Defender|Windows Defender" } |
+                    Select-Object -ExpandProperty displayName -Unique)
+            } catch { }
+
+            if ($otherAntivirus.Count -gt 0) {
+                $checksOk++
+                $findings.Add("INFORMAÇÃO | Microsoft Defender: $($details -join '; '). Outro antivírus registrado no Centro de Segurança do Windows: $($otherAntivirus -join ', '). Confira se a proteção desse produto está ativa.")
+            } else {
+                $investigateCount++
+                $findings.Add("INVESTIGAR | Microsoft Defender: $($details -join '; '). Não foi possível confirmar outro antivírus registrado. Abra Segurança do Windows e confira quem está gerenciando a proteção. Isso não prova infecção.")
+            }
+        }
+    } catch {
+        $findings.Add("INFORMAÇÃO | Não foi possível consultar o Defender nesta sessão. Pode ser limitação de permissão, edição do Windows ou disponibilidade do recurso.")
+    }
+
+    # Firewall: report each disabled profile separately; profiles not currently
+    # in use may legitimately have a different state.
+    try {
+        $profiles = @(Get-NetFirewallProfile -ErrorAction Stop)
+        if ($profiles.Count -gt 0) {
+            $checksAvailable++
+            $disabledProfiles = @($profiles | Where-Object { -not $_.Enabled })
+            if ($disabledProfiles.Count -eq 0) {
+                $checksOk++
+                $findings.Add("NORMAL | Firewall do Windows: todos os perfis consultados estão ativados.")
+            } else {
+                foreach ($profile in $disabledProfiles) {
+                    $investigateCount++
+                    $findings.Add("INVESTIGAR | Firewall ($($profile.Name)): aparece desativado. Confira se esse perfil corresponde à rede em uso e se há outro firewall instalado.")
+                }
+            }
+        } else {
+            $findings.Add("INFORMAÇÃO | O Windows não retornou perfis de Firewall.")
+        }
+    } catch {
+        $findings.Add("INFORMAÇÃO | Não foi possível consultar o Firewall. A coleta pode depender de permissões ou componentes disponíveis no Windows.")
+    }
+
+    # Process indicators are deliberately advisory. Unsigned applications and
+    # files in user-writable folders are common and must never be called malware.
+    $processTable = $gridProcesses.DataSource
+    if ($null -ne $processTable -and $processTable -is [System.Data.DataTable]) {
+        $unsigned = @($processTable.Rows | Where-Object { $_["Assinatura"] -eq "Não assinado" -and $_["Caminho"] -ne "Caminho não acessível" })
+        $unusualPath = @($processTable.Rows | Where-Object { $_["Caminho"] -match '\\(Temp|Downloads)\\' })
+        $unknownPath = @($processTable.Rows | Where-Object { $_["Caminho"] -eq "Caminho não acessível" })
+        $checksAvailable++
+        if ($unsigned.Count -eq 0 -and $unusualPath.Count -eq 0 -and $unknownPath.Count -eq 0) {
+            $checksOk++
+            $findings.Add("NORMAL | Processos: nenhum dos indicadores simples (sem assinatura ou caminho em Temp/Downloads) foi encontrado.")
+        } else {
+            if ($unsigned.Count -gt 0) {
+                $attentionCount++
+                $findings.Add("ATENÇÃO | $($unsigned.Count) processo(s) sem assinatura digital. Isso é comum em programas legítimos; se não reconhecer algum, confira o caminho e a origem antes de tomar qualquer ação.")
+            }
+            if ($unusualPath.Count -gt 0) {
+                $attentionCount++
+                $findings.Add("ATENÇÃO | $($unusualPath.Count) processo(s) estão em Temp ou Downloads. A localização merece conferência, mas não indica malware por si só.")
+            }
+        }
+        if ($unknownPath.Count -gt 0) {
+            $findings.Add("INFORMAÇÃO | O caminho de $($unknownPath.Count) processo(s) não pôde ser consultado. Isso pode ocorrer com processos protegidos ou por limitações de permissão; eles não foram tratados como suspeitos nem como arquivos sem assinatura.")
+        }
+    } else {
+        $findings.Add("INFORMAÇÃO | A análise simples de processos não ficou disponível. Atualize a coleta para incluir esse resultado.")
+    }
+
+    if ($investigateCount -eq 0 -and $attentionCount -eq 0 -and $checksAvailable -gt 0 -and $checksOk -eq $checksAvailable) {
+        $summaryLabel.Text = "As verificações básicas disponíveis não apontaram indicadores que precisem de atenção. Isso não é garantia de ausência de ameaças."
+    } elseif ($investigateCount -gt 0 -or $attentionCount -gt 0) {
+        $summaryLabel.Text = "$investigateCount item(ns) para investigar e $attentionCount item(ns) de atenção. Leia as explicações abaixo; nenhum desses indicadores confirma malware."
+    } else {
+        $summaryLabel.Text = "Coleta concluída, mas algumas verificações não estavam disponíveis. Consulte os itens informativos abaixo."
+    }
+
+    foreach ($finding in $findings) { $alerts.AppendText("$finding`r`n`r`n") }
+    $alerts.AppendText("ESCOPO | Esta versão faz uma triagem básica. Não avalia profundamente cada conexão, tarefa agendada ou processo e não substitui um antivírus.")
+}
+function Mask-UserProfilePath {
+    param([string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+
+    $profilePath = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+    if ([string]::IsNullOrWhiteSpace($profilePath)) { $profilePath = [string]$env:USERPROFILE }
+    if ([string]::IsNullOrWhiteSpace($profilePath)) { return $Value }
+
+    $normalizedProfile = $profilePath.TrimEnd('\','/')
+    if (-not $normalizedProfile) { return $Value }
+
+    # Replace only the current user's profile root; keep the useful remainder
+    # of the executable path (for example AppData\Local\Vendor\app.exe).
+    $pattern = [regex]::Escape($normalizedProfile) + '(?=[\\/]|$)'
+    return [regex]::Replace($Value, $pattern, '%USERPROFILE%', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
+
+function Copy-CurrentTab {
+    param([bool]$MaskNetworkAddresses = $false)
+    try {
+        $tab = $tabs.SelectedTab
+        $builder = [System.Text.StringBuilder]::new()
+        [void]$builder.AppendLine("PC Inspector — $($tab.Text)")
+        [void]$builder.AppendLine("Copiado em: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')")
+        [void]$builder.AppendLine()
+
+        if ($tab -eq $tabOverview) {
+            [void]$builder.AppendLine($machineLabel.Text)
+            [void]$builder.AppendLine($summaryLabel.Text)
+            [void]$builder.AppendLine()
+            [void]$builder.AppendLine("Pontos que merecem atenção:")
+            [void]$builder.AppendLine($alerts.Text)
+        } else {
+            $grid = switch ($tab) {
+                { $_ -eq $tabNetwork } { $gridNetwork; break }
+                { $_ -eq $tabProcesses } { $gridProcesses; break }
+                { $_ -eq $tabUsers } { $gridUsers; break }
+                { $_ -eq $tabStartup } { $gridStartup; break }
+                { $_ -eq $tabProtection } { $gridProtection; break }
+                { $_ -eq $tabServices } { $gridServices; break }
+            }
+
+            if ($null -eq $grid -or $grid.Columns.Count -eq 0) {
+                [void]$builder.AppendLine("Nenhum dado disponível nesta aba. Clique em Atualizar tudo.")
+            } else {
+                $headers = @($grid.Columns | ForEach-Object { $_.HeaderText })
+                [void]$builder.AppendLine(($headers -join "`t"))
+                foreach ($row in $grid.Rows) {
+                    if (-not $row.IsNewRow) {
+                        $values = @($row.Cells | ForEach-Object {
+                            $value = ([string]$_.Value) -replace '[\r\n\t]', ' '
+                            $header = [string]$grid.Columns[$_.ColumnIndex].HeaderText
+                            if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
+                                if ($header -match '^Endereço (local|remoto)$') {
+                                    $value = Mask-NetworkEndpoint -Endpoint $value
+                                }
+                                $value = Mask-UserProfilePath -Value $value
+                            }
+                            $value
+                        })
+                        [void]$builder.AppendLine(($values -join ([string][char]9)))
+                    }
+                }
+            }
+        }
+
+        if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
+            [void]$builder.Insert(0, ("PRIVACIDADE | Endereços IP e caminhos pessoais mascarados para compartilhamento; portas e demais dados foram preservados." + [Environment]::NewLine))
+        }
+        [System.Windows.Forms.Clipboard]::SetText($builder.ToString())
+        $copyMode = if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) { " com censura de IPs e caminhos pessoais" } else { " sem censura adicional" }
+        $statusLabel.Text = "Aba '$($tab.Text)' copiada$copyMode. Você já pode colar no chat."
+    } catch {
+        $statusLabel.Text = "Não foi possível copiar a aba: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro ao copiar","OK","Warning") | Out-Null
+    }
+}
+
+function Refresh-All {
+    $form.UseWaitCursor = $true
+    $statusLabel.Text = "Coletando informações..."
+    [System.Windows.Forms.Application]::DoEvents()
+    try {
+        Set-GridData $gridNetwork (Get-NetworkInventory)
+        Set-GridData $gridProcesses (Get-ProcessInventory)
+        Set-GridData $gridUsers (Get-UserInventory)
+        Set-GridData $gridStartup (Get-StartupInventory)
+        Set-GridData $gridServices (Get-ServiceInventory)
+        $protection = Get-ProtectionSnapshot
+        Set-GridData $gridProtection @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
+        Update-Overview
+        $script:LastRefresh = Get-Date
+        $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Algumas consultas podem exigir administrador."
+    } catch {
+        $statusLabel.Text = "A coleta encontrou um erro: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro na coleta","OK","Warning") | Out-Null
+    } finally {
+        $form.UseWaitCursor = $false
+    }
+}
+
+$copyTab.Add_Click({
+    if ($tabs.SelectedTab -eq $tabNetwork) {
+        $script:NetworkCopyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+        $maskedItem = $script:NetworkCopyMenu.Items.Add("Copiar com censura (recomendado)")
+        $plainItem = $script:NetworkCopyMenu.Items.Add("Copiar sem censura")
+        $maskedItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $true })
+        $plainItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $false })
+        $script:NetworkCopyMenu.Show($copyTab, [System.Drawing.Point]::new(0, $copyTab.Height))
+    } else {
+        Copy-CurrentTab
+    }
+})
+$adminButton.Add_Click({
+    if (Test-IsAdministrator) {
+        $statusLabel.Text = "O PC Inspector já está sendo executado como administrador."
+        return
+    }
+    try {
+        $hostExe = (Get-Process -Id $PID -ErrorAction Stop).Path
+        $scriptPath = $PSCommandPath
+        if (-not $hostExe -or -not $scriptPath) { throw "Não foi possível localizar o PowerShell ou o arquivo do programa." }
+        $arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "' + $scriptPath + '"'
+        Start-Process -FilePath $hostExe -ArgumentList $arguments -Verb RunAs -ErrorAction Stop
+        $statusLabel.Text = "Solicitação de nova janela com privilégios de administrador enviada."
+    } catch {
+        $statusLabel.Text = "A elevação não foi iniciada: $($_.Exception.Message)"
+    }
+})
+$refreshAll.Add_Click({ Refresh-All })
+$form.Add_Shown({ Refresh-All })
+[void]$form.ShowDialog()
+) {
+                $baseServiceName = $Matches.BaseName
+                $baseServiceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$baseServiceName"
+                try {
+                    $baseServiceDll = [string](Get-ItemProperty -LiteralPath "$baseServiceKey\Parameters" -Name ServiceDll -ErrorAction Stop).ServiceDll
+                    if (-not [string]::IsNullOrWhiteSpace($baseServiceDll)) {
+                        $serviceDll = $baseServiceDll
+                        $serviceDllSource = $baseServiceName
+                    }
+                } catch { }
+            }
 
             $rawPath = [string]$service.PathName
             if ([string]::IsNullOrWhiteSpace($rawPath)) { $rawPath = $registryImagePath }
