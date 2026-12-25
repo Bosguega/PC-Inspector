@@ -648,15 +648,17 @@ function Get-ServiceInventory {
                         $signature = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
                         $script:SignatureCache[$executable] = $signature
                         if ($manufacturer -eq "Não identificado" -and $sig.SignerCertificate) {
-                            $subject = [string]$sig.SignerCertificate.Subject
-                            if ($subject -match '(?:^|,)\s*CN=([^,]+)') { $manufacturer = $Matches[1].Trim() }
+                            try {
+                                $certificateName = [string]$sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+                                if (-not [string]::IsNullOrWhiteSpace($certificateName)) { $manufacturer = $certificateName.Trim() }
+                            } catch { }
                         }
                     } catch { $signature = "Não verificada" }
                 }
 
                 if ($manufacturer -match '(?i)Microsoft|Windows') {
                     $context = "Componente do Windows"
-                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton|OpenAI') {
+                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton|OpenAI|GOG|Facebook Technologies|SafeNet') {
                     $context = "Aplicativo conhecido"
                 } elseif ($executable -match '^[A-Za-z]:\\Windows\\') {
                     $context = "Executável na pasta do Windows"
@@ -686,7 +688,11 @@ function Get-ServiceInventory {
                 "Disabled" { "Desativado" }
                 "Boot" { "Inicialização (driver)" }
                 "System" { "Sistema (driver)" }
-                default { [string]$service.StartMode }
+                "Unknown" { "Não identificado" }
+                default {
+                    if ([string]::IsNullOrWhiteSpace([string]$service.StartMode)) { "Não identificado" }
+                    else { [string]$service.StartMode }
+                }
             }
             if ($service.StartMode -eq "Auto") {
                 try {
