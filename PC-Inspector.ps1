@@ -1023,65 +1023,88 @@ function Get-ServiceInventory {
             $rawPath = [Environment]::ExpandEnvironmentVariables($rawPath).Trim()
             $serviceDll = [Environment]::ExpandEnvironmentVariables($serviceDll).Trim()
             $rawPath = $rawPath -replace '(?i)^\\SystemRoot', $env:SystemRoot
+            $serviceDll = $serviceDll -replace '(?i)^\\SystemRoot', $env:SystemRoot
+            $rawPath = $rawPath -replace '^\\\?\?\\', ''
+            $serviceDll = $serviceDll -replace '^\\\?\?\\', ''
+
             $executable = ""
             if ($rawPath -match '^"([^"]+)"') {
                 $executable = $Matches[1]
-            } elseif ($rawPath -match '^(.+?\.exe)(?:\s|$)') {
+            } elseif ($rawPath -match '(?i)^(.+?\.exe)(?:\s|$)') {
                 $executable = $Matches[1].Trim('"')
-            } elseif ($rawPath -match '^(.+?\.sys)(?:\s|$)') {
+            } elseif ($rawPath -match '(?i)^(.+?\.sys)(?:\s|$)') {
                 $executable = $Matches[1].Trim('"')
             }
 
+            $isSharedHost = $executable -match '(?i)\\svchost\.exe$'
+            $targetPath = if ($isSharedHost) { $serviceDll } else { $executable }
+            $targetKind = if ($isSharedHost) { "DLL do serviço" } elseif ($executable) { "Executável do serviço" } else { "Arquivo do serviço não identificado" }
             $manufacturer = "Não identificado"
-            $signature = "Executável não identificado"
-            $context = "Consulta limitada: caminho do binário não disponível"
-            $displayExecutable = if ($executable) { $executable } elseif ($serviceDll) { "DLL do serviço: $serviceDll" } else { "Executável não identificado" }
+            $signature = "Arquivo do serviço não identificado"
+            $hostSignature = "Não aplicável"
+            $context = "Consulta limitada: arquivo real do serviço não identificado"
 
-            if ($executable -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
-                try {
-                    $file = Get-Item -LiteralPath $executable -ErrorAction Stop
-                    if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
-                } catch { }
-                if ($script:SignatureCache.ContainsKey($executable)) {
-                    $signature = [string]$script:SignatureCache[$executable]
-                } else {
+            # A assinatura do svchost.exe autentica somente o host.
+            # Para serviços hospedados, a DLL configurada em ServiceDll é avaliada separadamente.
+            if ($isSharedHost -and $executable -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
+                if (-not $script:SignatureCache.ContainsKey($executable)) {
                     try {
-                        $sig = Get-AuthenticodeSignature -LiteralPath $executable -ErrorAction Stop
-                        $signature = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
-                        $script:SignatureCache[$executable] = $signature
-                        if ($manufacturer -eq "Não identificado" -and $sig.SignerCertificate) {
-                            try {
-                                $certificateName = [string]$sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-                                if (-not [string]::IsNullOrWhiteSpace($certificateName)) { $manufacturer = $certificateName.Trim() }
-                            } catch { }
+                        $hostSig = Get-AuthenticodeSignature -LiteralPath $executable -ErrorAction Stop
+                        $script:SignatureCache[$executable] = if ($hostSig.Status -eq "Valid") { "Assinatura válida" } elseif ($hostSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($hostSig.Status)" }
+                    } catch { $script:SignatureCache[$executable] = "Não verificada" }
+                }
+                $hostSignature = [string]$script:SignatureCache[$executable]
+            } elseif ($executable -and -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+                $hostSignature = "Arquivo do host não localizado"
+            }
+
+            if ($targetPath -and (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+                try {
+                    $targetFile = Get-Item -LiteralPath $targetPath -ErrorAction Stop
+                    if ($targetFile.VersionInfo.CompanyName) { $manufacturer = [string]$targetFile.VersionInfo.CompanyName }
+                } catch { }
+
+                if (-not $script:SignatureCache.ContainsKey($targetPath)) {
+                    try {
+                        $targetSig = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
+                        $script:SignatureCache[$targetPath] = if ($targetSig.Status -eq "Valid") { "Assinatura válida" } elseif ($targetSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($targetSig.Status)" }
+                    } catch { $script:SignatureCache[$targetPath] = "Não verificada" }
+                }
+                $signature = [string]$script:SignatureCache[$targetPath]
+
+                if ($manufacturer -eq "Não identificado") {
+                    try {
+                        $targetCertificate = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
+                        if ($targetCertificate.SignerCertificate) {
+                            $certificateName = [string]$targetCertificate.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+                            if (-not [string]::IsNullOrWhiteSpace($certificateName)) { $manufacturer = $certificateName.Trim() }
                         }
-                    } catch { $signature = "Não verificada" }
+                    } catch { }
                 }
 
                 if ($manufacturer -match '(?i)Microsoft|Windows') {
                     $context = "Componente do Windows"
                 } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton|OpenAI|GOG|Facebook Technologies|SafeNet') {
                     $context = "Aplicativo conhecido"
-                } elseif ($executable -match '^[A-Za-z]:\\Windows\\') {
-                    $context = "Executável na pasta do Windows"
+                } elseif ($targetPath -match '^[A-Za-z]:\\Windows\\') {
+                    $context = "Arquivo localizado na pasta do Windows"
                 } elseif ($signature -eq "Assinatura válida") {
-                    $context = "Executável assinado; fabricante não reconhecido"
+                    $context = "Arquivo assinado; fabricante não reconhecido"
+                } elseif ($signature -eq "Não assinado") {
+                    $context = "Arquivo sem assinatura digital; origem precisa ser avaliada"
+                } else {
+                    $context = "Arquivo localizado; assinatura não confirmada"
                 }
+                if ($isSharedHost) { $context = "Serviço hospedado; DLL avaliada separadamente — $context" }
+            } elseif ($targetPath) {
+                $signature = "Arquivo do serviço não localizado"
+                $context = "Caminho configurado, mas arquivo real do serviço não localizado"
+            } elseif ($isSharedHost) {
+                $signature = "Não avaliada: DLL do serviço não identificada"
+                $context = "Host svchost identificado; ServiceDll não localizada — assinatura do host não representa a DLL"
             } elseif ($executable) {
-                $signature = "Arquivo não localizado"
-                $context = "Caminho obtido, mas arquivo não localizado"
-            }
-
-            if ($executable -match '(?i)\\svchost\.exe$') {
-                $context = "Host compartilhado de serviços do Windows"
-            }
-
-            if (-not $executable -and $service.Name -match '^(?i:LSM|McmSvc|NetSetupSvc|PlutonQcService)$') {
-                $context = "Serviço conhecido do Windows; binário não exposto pela consulta"
-                if ($signature -eq "Executável não identificado") { $signature = "Não avaliada: binário não identificado" }
-            } elseif (-not $executable -and $serviceDll -and (Test-Path -LiteralPath $serviceDll -PathType Leaf)) {
-                $context = "Serviço hospedado; DLL localizada"
-                if ($signature -eq "Executável não identificado") { $signature = "DLL localizada; assinatura não avaliada" }
+                $signature = "Executável do serviço não localizado"
+                $context = "Caminho do executável não pôde ser resolvido"
             }
 
             $startMode = switch ([string]$service.StartMode) {
@@ -1114,7 +1137,7 @@ function Get-ServiceInventory {
                 default { [string]$service.State }
             }
             $details = $rawPath
-            if ($serviceDll) { $details = ($details + " | DLL do serviço: " + $serviceDll).Trim(" |") }
+            if ($serviceDll) { $details = ($details + " | DLL configurada: " + $serviceDll).Trim(" |") }
 
             $rows.Add([pscustomobject]@{
                 Serviço = [string]$service.Name
@@ -1126,13 +1149,15 @@ function Get-ServiceInventory {
                 PID = [string]$service.ProcessId
                 Fabricante = $manufacturer
                 Assinatura = $signature
-                Executável = $displayExecutable
+                "Assinatura do host" = $hostSignature
+                "Arquivo avaliado" = if ($targetPath) { $targetPath } else { "Não identificado" }
+                Executável = if ($executable) { $executable } elseif ($serviceDll) { "DLL do serviço: $serviceDll" } else { "Executável não identificado" }
                 Contexto = $context
                 Detalhes = $details
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Assinatura="";"Assinatura do host"="";"Arquivo avaliado"="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
     }
     return $rows
 }
