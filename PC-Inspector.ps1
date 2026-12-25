@@ -1288,7 +1288,9 @@ function Get-DriverInventory {
     $packageMap = @{}
     $catalogCache = @{}
     $dismAvailable = $false
+    $dismStatus = "indisponível"
     $pnpPropertyCommand = Get-Command Get-PnpDeviceProperty -ErrorAction SilentlyContinue
+
     try {
         $installedPackages = @(Get-WindowsDriver -Online -All -ErrorAction Stop)
         foreach ($package in $installedPackages) {
@@ -1296,6 +1298,23 @@ function Get-DriverInventory {
             if ($packageInf) { $packageMap[$packageInf] = $package }
         }
         $dismAvailable = $true
+        $dismStatus = "consultado"
+    } catch {
+        $dismError = [string]$_.Exception.Message
+        if ($dismError -match "(?i)requires elevation|operation requested requires|requer elevação|requer elevacao") {
+            $dismStatus = "requer execução como administrador"
+        } else {
+            $dismStatus = "falha na consulta: $dismError"
+        }
+    }
+
+    # Build a single lookup of PnP entities as a second metadata source.
+    $pnpEntityMap = @{}
+    try {
+        foreach ($entity in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)) {
+            $entityId = [string]$entity.PNPDeviceID
+            if ($entityId) { $pnpEntityMap[$entityId] = $entity }
+        }
     } catch { }
 
     try {
@@ -1303,18 +1322,63 @@ function Get-DriverInventory {
         foreach ($driver in $pnpDrivers) {
             $deviceId = [string]$driver.DeviceID
             $deviceProperties = @{}
-            if ($deviceId -and $pnpPropertyCommand) {
-                try {
-                    $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath")
-                    foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyNames -ErrorAction SilentlyContinue)) {
-                        if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
-                    }
-                } catch { }
+            $pnpEntity = $null
+            if ($deviceId -and $pnpEntityMap.ContainsKey($deviceId)) {
+                $pnpEntity = $pnpEntityMap[$deviceId]
             }
+
+            if ($deviceId -and $pnpPropertyCommand) {
+                $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath")
+                foreach ($propertyName in $propertyNames) {
+                    try {
+                        foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyName -ErrorAction Stop)) {
+                            if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
+                        }
+                    } catch { }
+                }
+            }
+
+            # Registry metadata is a final read-only fallback for devices whose
+            # PnP properties or WMI fields are incomplete.
+            $enumProperties = $null
+            $classProperties = $null
+            if ($deviceId) {
+                try {
+                    $enumPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$deviceId"
+                    $enumProperties = Get-ItemProperty -LiteralPath $enumPath -ErrorAction Stop
+                } catch { }
+                $driverKey = if ($enumProperties) { [string]$enumProperties.Driver } else { "" }
+                if ($driverKey) {
+                    try {
+                        $classPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$driverKey"
+                        $classProperties = Get-ItemProperty -LiteralPath $classPath -ErrorAction Stop
+                    } catch { }
+                }
+            }
+
+            if (-not $deviceProperties["DEVPKEY_Device_FriendlyName"] -and $enumProperties.FriendlyName) {
+                $deviceProperties["DEVPKEY_Device_FriendlyName"] = [string]$enumProperties.FriendlyName
+            }
+            if (-not $deviceProperties["DEVPKEY_Device_DeviceDesc"] -and $enumProperties.DeviceDesc) {
+                $deviceProperties["DEVPKEY_Device_DeviceDesc"] = [Environment]::ExpandEnvironmentVariables([string]$enumProperties.DeviceDesc)
+            }
+            if (-not $deviceProperties["DEVPKEY_Device_Manufacturer"] -and $enumProperties.Mfg) {
+                $deviceProperties["DEVPKEY_Device_Manufacturer"] = [Environment]::ExpandEnvironmentVariables([string]$enumProperties.Mfg)
+            }
+            if (-not $deviceProperties["DEVPKEY_Device_DriverInfPath"] -and $classProperties.InfPath) {
+                $deviceProperties["DEVPKEY_Device_DriverInfPath"] = [string]$classProperties.InfPath
+            }
+            if (-not $deviceProperties["DEVPKEY_Device_DriverVersion"] -and $classProperties.DriverVersion) {
+                $deviceProperties["DEVPKEY_Device_DriverVersion"] = [string]$classProperties.DriverVersion
+            }
+            if (-not $deviceProperties["DEVPKEY_Device_DriverProvider"] -and $classProperties.ProviderName) {
+                $deviceProperties["DEVPKEY_Device_DriverProvider"] = [string]$classProperties.ProviderName
+            }
+
             $infName = [string]$driver.InfName
             if (-not $infName -and $deviceProperties["DEVPKEY_Device_DriverInfPath"]) { $infName = [string]$deviceProperties["DEVPKEY_Device_DriverInfPath"] }
             $packageInfo = $null
-            $packageSignature = if ($dismAvailable) { "Pacote não localizado no DISM" } else { "Não consultada: DISM indisponível" }
+            $packageSignature = if ($dismAvailable) { "Pacote não localizado no DISM" } else { "Não consultada: $dismStatus" }
             $catalogSigner = [string]$driver.Signer
             $packageDetails = ""
 
@@ -1380,15 +1444,21 @@ function Get-DriverInventory {
             $details = [System.Collections.Generic.List[string]]::new()
             if ($driver.DriverDate) { $details.Add("Data do driver: $($driver.DriverDate)") }
             if ($packageDetails) { $details.Add($packageDetails) }
+            if (-not $dismAvailable) { $details.Add("DISM: $dismStatus") }
+            if ($pnpEntity -and $null -ne $pnpEntity.ConfigManagerErrorCode) {
+                $details.Add("Código de configuração: $($pnpEntity.ConfigManagerErrorCode)")
+            }
 
             $propertyFriendlyName = [string]$deviceProperties["DEVPKEY_Device_FriendlyName"]
             $propertyDeviceDesc = [string]$deviceProperties["DEVPKEY_Device_DeviceDesc"]
             $propertyManufacturer = [string]$deviceProperties["DEVPKEY_Device_Manufacturer"]
             $propertyProvider = [string]$deviceProperties["DEVPKEY_Device_DriverProvider"]
             $propertyVersion = [string]$deviceProperties["DEVPKEY_Device_DriverVersion"]
-            $friendlyName = if ($driver.FriendlyName) { [string]$driver.FriendlyName } elseif ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($propertyFriendlyName) { $propertyFriendlyName } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } else { "" }
-            $deviceName = if ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } elseif ($propertyFriendlyName) { $propertyFriendlyName } else { "" }
-            $manufacturerName = if ($driver.Manufacturer) { [string]$driver.Manufacturer } elseif ($propertyManufacturer) { $propertyManufacturer } else { "" }
+            $entityName = if ($pnpEntity.Name) { [string]$pnpEntity.Name } elseif ($pnpEntity.Caption) { [string]$pnpEntity.Caption } else { "" }
+            $entityManufacturer = [string]$pnpEntity.Manufacturer
+            $friendlyName = if ($driver.FriendlyName) { [string]$driver.FriendlyName } elseif ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($propertyFriendlyName) { $propertyFriendlyName } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } elseif ($entityName) { $entityName } else { "" }
+            $deviceName = if ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } elseif ($propertyFriendlyName) { $propertyFriendlyName } elseif ($entityName) { $entityName } else { "" }
+            $manufacturerName = if ($driver.Manufacturer) { [string]$driver.Manufacturer } elseif ($propertyManufacturer) { $propertyManufacturer } elseif ($entityManufacturer) { $entityManufacturer } else { "" }
             $providerName = if ($driver.DriverProviderName) { [string]$driver.DriverProviderName } elseif ($propertyProvider) { $propertyProvider } else { "" }
             $versionName = ""
             $rawVersion = [string]$driver.DriverVersion
