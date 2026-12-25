@@ -1,26 +1,40 @@
 ﻿# PC Inspector
 
-Ferramenta local para visualizar informações básicas de diagnóstico e segurança do Windows.
+Ferramenta local de diagnóstico e inspeção do Windows, com interface gráfica em Windows Forms. Reúne informações de processos, rede, contas, inicialização, proteção, serviços e drivers em um único lugar.
 
 ## Estado atual
 
-**Primeira versão experimental.** O aplicativo apresenta uma interface gráfica em Windows Forms e reúne consultas locais em abas:
+**Versão funcional em consolidação.** O aplicativo possui oito abas e foi validado manualmente em Windows, incluindo a atualização das consultas, cópia dos dados e execução com privilégios elevados. Ainda não possui uma suíte abrangente de testes automatizados nem deve ser tratado como ferramenta forense ou antivírus.
 
-- **Visão geral:** identificação do computador e indicadores básicos para investigação.
-- **Rede:** conexões TCP e endpoints UDP, endereços, portas, estados em português, classificação do tipo de endereço e identificação de processo, serviço, caminho e assinatura quando disponíveis. Para listeners do HTTP.sys, tenta identificar a URL e o serviço que registrou a porta.
-- **Processos:** processos ativos, PID, memória, contexto básico, caminho do executável e estado da assinatura digital.
-- **Usuários:** contas locais e membros do grupo de administradores (quando a consulta é permitida).
-- **Inicialização:** programas configurados para iniciar com o Windows e tarefas agendadas, com estado, gatilho, usuário, fabricante, assinatura digital, executável e contexto quando essas informações estão disponíveis.
-- **Proteção:** estado consultável do Microsoft Defender, firewall e registros de detecção.
-- **Serviços:** serviços e drivers registrados no Windows, com estado, tipo de inicialização, usuário, PID, fabricante, assinatura digital, executável e contexto quando essas informações estão disponíveis.
+### Abas
 
-O botão **Executar como admin** permite abrir uma segunda janela com privilégios elevados, caso você autorize a solicitação do Windows. Isso pode liberar a consulta de alguns caminhos e detalhes protegidos; não é obrigatório e não altera configurações. O botão **Copiar aba** copia para a área de transferência o conteúdo da aba selecionada. Na aba Rede, oferece duas opções: **Copiar com censura (recomendado)**, que mascara parcialmente IPs privados e externos sem ocultar portas, processos ou serviços, e **Copiar sem censura**, que preserva os endereços originais. A censura afeta somente o texto copiado; a tabela continua exibindo os dados completos. Nas demais abas, a cópia mantém o comportamento anterior.
+- **Visão geral:** identificação do computador e triagem básica de indicadores relacionados ao Defender, firewall e processos.
+- **Rede:** conexões TCP, endpoints UDP e listeners HTTP.sys; apresenta endereços, portas, estados, processo, serviço, caminho e assinatura quando disponíveis.
+- **Processos:** processos ativos, PID, uso de memória, contexto, caminho do executável e estado da assinatura digital.
+- **Usuários:** contas locais e membros do grupo de administradores, quando a consulta é permitida.
+- **Inicialização:** programas configurados para iniciar com o Windows e tarefas agendadas, incluindo estado, gatilhos, usuário, ações, fabricante, assinatura e contexto quando disponíveis.
+- **Proteção:** informações consultáveis do Microsoft Defender, proteção em tempo real, assinaturas, firewall e registros de detecção.
+- **Serviços:** serviços registrados no Windows, com estado, tipo de inicialização, usuário, PID, fabricante, arquivo avaliado e assinatura. Para serviços hospedados por `svchost.exe`, procura avaliar a DLL do serviço separadamente do executável hospedeiro, quando ela pode ser identificada.
+- **Drivers:** inventário de drivers de sistema/kernel e de dispositivos Plug and Play (PnP). Para drivers de sistema/kernel, consulta a assinatura do arquivo indicado pelo Windows. Para dispositivos PnP, apresenta separadamente o metadado de assinatura informado pelo Windows e a classificação do pacote obtida pelo DISM; quando possível, também verifica a assinatura do catálogo.
+
+### Ações da interface
+
+- **Atualizar tudo:** executa novamente as consultas das abas.
+- **Copiar aba:** copia os dados da aba selecionada para a área de transferência.
+- **Executar como admin:** abre uma segunda instância com privilégios elevados, somente se o usuário autorizar a solicitação do Windows. A elevação pode liberar informações protegidas, mas não é obrigatória.
+
+Na aba Rede, a cópia oferece dois modos:
+
+- **Com censura:** mascara parcialmente endereços IPv4 e IPv6 e substitui a raiz do caminho do perfil do usuário por `%USERPROFILE%`. Portas e o restante útil dos caminhos são preservados.
+- **Sem censura:** mantém os endereços e caminhos originais.
+
+A censura afeta somente o texto copiado; os dados completos continuam visíveis na tabela. Nas demais abas, a cópia não aplica essa censura de rede.
 
 ## Requisitos
 
 - Windows 10 ou Windows 11.
 - Windows PowerShell 5.1 ou PowerShell 7.
-- Alguns detalhes podem exigir execução como administrador. O aplicativo não solicita elevação automaticamente.
+- Alguns detalhes podem exigir execução como administrador.
 
 ## Como executar
 
@@ -36,45 +50,63 @@ Se estiver usando PowerShell 7:
 pwsh.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\PC-Inspector.ps1
 ```
 
-A opção `-ExecutionPolicy Bypass` vale somente para essa execução; não altera a política permanente do computador.
+A opção `-ExecutionPolicy Bypass` vale somente para essa execução; não altera a política permanente do computador. O parâmetro `-STA` é utilizado pela interface Windows Forms e pelos recursos de área de transferência.
 
 ## Segurança e privacidade
 
-- O programa foi concebido para **somente leitura**: não encerra processos, não remove arquivos, não altera contas, serviços, firewall ou configurações.
-- As consultas são executadas localmente usando recursos do Windows.
-- Não envia inventário, nomes de processos ou arquivos para serviços externos.
+- O PC Inspector foi concebido para **somente leitura**: não encerra processos, não remove arquivos, não altera contas, serviços, firewall ou configurações do Windows.
+- As consultas são executadas localmente usando recursos do próprio Windows.
+- O aplicativo não envia inventário, nomes de processos ou arquivos para serviços externos.
 - Não instala serviço, agente residente ou tarefa em segundo plano.
-- Não substitui antivírus nem uma análise especializada.
+- A execução como administrador amplia o acesso a algumas consultas, mas não muda o caráter somente leitura do aplicativo.
 
 ## Como interpretar os resultados
 
-Um executável sem assinatura digital, uma conexão de rede ou uma tarefa agendada não significa, por si só, que exista malware. Programas legítimos podem não ter assinatura, e muitos processos do Windows mantêm conexões ou tarefas agendadas. Use o caminho do arquivo, o editor, a origem da instalação e o contexto para investigar.
+Os resultados são indicadores para orientar uma investigação, não vereditos de segurança.
 
-A classificação exibida é apenas orientativa. A ausência de alertas não garante que o computador esteja livre de ameaças.
+- Um executável sem assinatura digital não é necessariamente malicioso.
+- Um serviço parado, manual ou desativado não é, por si só, suspeito.
+- Uma conexão de rede, tarefa agendada ou driver instalado não indica ameaça automaticamente.
+- Caminho inacessível, consulta indisponível ou informação não fornecida pelo Windows devem ser tratados como ausência de dados, não como prova de malware.
+- Uma assinatura válida identifica a cadeia de assinatura reconhecida pelo Windows, mas não garante que o arquivo seja inofensivo.
 
-## Como a visão geral interpreta os resultados
+### Assinaturas de drivers
 
-A visão geral usa três rótulos simples:
+A aba Drivers distingue fontes diferentes de informação:
+
+- **Sistema/kernel:** a assinatura é consultada diretamente no arquivo do driver, quando o caminho está disponível.
+- **Dispositivo (PnP):** o campo de metadado reflete o valor informado por `Win32_PnPSignedDriver`; ele não é, isoladamente, uma verificação direta do arquivo `.sys`.
+- **Assinatura do pacote:** a classificação do pacote instalado é consultada pelo DISM. Quando há catálogo disponível, o aplicativo também tenta verificar sua assinatura.
+
+Essas informações podem divergir porque representam verificações diferentes. Uma divergência deve ser investigada considerando o pacote, o catálogo, o arquivo e o contexto; não deve ser interpretada automaticamente como adulteração. A classe WMI PnP também não fornece necessariamente o caminho do arquivo do driver.
+
+### Visão geral
+
+A visão geral usa três rótulos principais:
 
 - **NORMAL:** a verificação consultada apresentou o estado esperado.
 - **ATENÇÃO:** há uma característica que vale conferir, mas que também aparece em programas legítimos.
 - **INVESTIGAR:** uma configuração de proteção consultada parece desativada e merece confirmação no próprio Windows.
+- **INFORMAÇÃO:** a consulta não estava disponível ou há contexto adicional que impede uma conclusão simples.
 
-Itens marcados como **INFORMAÇÃO** indicam que a consulta não estava disponível ou que o Defender está inativo enquanto outro antivírus aparece registrado no Centro de Segurança do Windows. O registro de outro produto é uma indicação útil, mas não comprova sozinho que sua proteção esteja ativa; confirme isso no próprio antivírus.
+A triagem automática é deliberadamente limitada. Considera o estado consultável do Defender, o registro de antivírus de terceiros, os perfis do Firewall e indicadores simples de processos, como ausência de assinatura ou execução em Temp/Downloads. Ela não avalia profundamente cada conexão, tarefa agendada ou processo.
 
-Nesta versão, a triagem automática considera somente o estado consultável do Defender, o registro de antivírus de terceiros, os perfis do Firewall e dois indicadores simples de processos (ausência de assinatura digital e execução a partir de Temp/Downloads). Processos cujo caminho não pôde ser consultado são apresentados como informação separada e não são contados como arquivos sem assinatura. A coluna Contexto identifica alguns componentes conhecidos do Windows pelo nome ou localização, mas isso não autentica o executável nem substitui a verificação de assinatura. A ausência de assinatura ou a localização em uma dessas pastas não prova comportamento malicioso.
+### Inicialização e serviços
 
-A visão geral não faz uma avaliação profunda de conexões, tarefas agendadas ou de cada processo. Ela ajuda a apontar onde olhar, não decide se um arquivo é seguro e não executa ações corretivas.
+Na aba Inicialização, o Inspector tenta resolver o executável de cada entrada, inclusive lendo o destino de atalhos `.lnk` sem executá-los. Algumas tarefas do Windows usam ações internas ou manipuladores COM e não possuem um executável direto para avaliar. O estado de uma tarefa habilitada indica que ela está apta a aguardar seu gatilho; não significa que esteja executando naquele momento.
 
-Na aba Inicialização, o Inspector tenta resolver o executável de cada entrada, inclusive lendo o destino de atalhos `.lnk` sem executá-los. Quando o arquivo está acessível, consulta seus metadados e assinatura digital localmente. Nas tarefas agendadas, apresenta o estado, o usuário configurado, os gatilhos e as ações encontradas. O estado **Habilitada/pronta** significa que a tarefa está habilitada e aguardando seu gatilho; não significa que esteja executando naquele momento. A indicação de fabricante pode vir dos metadados do arquivo ou do certificado de assinatura.
+Na aba Serviços, o Inspector consulta o cadastro do Windows sem iniciar, interromper ou reconfigurar serviços. Serviços hospedados por `svchost.exe` podem compartilhar o mesmo processo, mas a avaliação da DLL do serviço é apresentada separadamente quando o Windows permite identificá-la. Um serviço parado ou configurado para início manual pode ser perfeitamente legítimo.
 
-Na aba **Serviços**, o Inspector consulta o cadastro de serviços do Windows sem iniciá-los, interrompê-los ou alterar suas configurações. A inicialização automática atrasada é identificada quando o Windows disponibiliza essa informação. Serviços hospedados por `svchost.exe` são identificados como processos compartilhados do Windows; drivers e serviços de sistema também podem aparecer na lista. Um serviço parado, manual ou desativado não é, por si só, um sinal de ameaça: muitos componentes são iniciados somente quando necessários. A assinatura válida ajuda a identificar o editor do arquivo, mas não é uma garantia absoluta de segurança.
+## Limitações conhecidas
 
-Entradas sem executável identificável, sem assinatura ou com caminho não resolvido não são consideradas maliciosas automaticamente. Algumas tarefas do Windows usam ações internas e não possuem um executável direto para avaliar. O contexto **Aplicativo conhecido: Ollama** é apenas uma identificação informativa: o programa pode continuar instalado e ser iniciado manualmente. O PC Inspector não desativa nem modifica programas de inicialização ou tarefas.
+- A disponibilidade e a precisão de algumas informações dependem da versão, edição, idioma e permissões do Windows.
+- O Windows protege determinados processos e arquivos mesmo em uma sessão elevada.
+- A avaliação de assinaturas e catálogos durante a coleta pode levar alguns segundos.
+- Alguns registros PnP podem não trazer nome amigável, versão, INF ou outras propriedades; o aplicativo apresenta os dados disponíveis sem presumir valores ausentes.
+- A coleta é executada de forma sequencial; em computadores com muitos processos, serviços ou drivers, a atualização pode levar algum tempo.
+- Ainda não há exportação de relatório estruturado, histórico de execuções ou integração com serviços externos de reputação, como VirusTotal.
+- A validação atual é manual e não substitui testes sistemáticos em diferentes versões, edições e idiomas do Windows.
 
-## Limitações conhecidas desta versão
+## Escopo
 
-- A consulta de algumas informações depende dos módulos e permissões disponíveis no Windows. Executar como administrador pode ampliar o acesso, mas o Windows ainda protege determinados processos.
-- O inventário de processos verifica assinaturas durante a coleta e pode levar alguns segundos.
-- Ainda não há exportação de relatório, histórico de execuções ou consulta ao VirusTotal.
-- A interface e as regras de interpretação ainda precisam de testes em diferentes versões e idiomas do Windows.
+O PC Inspector é um painel local de consulta e triagem. Não substitui o Microsoft Defender, outro antivírus, ferramentas especializadas de resposta a incidentes ou uma análise forense. A ausência de alertas não garante que o computador esteja livre de ameaças.
