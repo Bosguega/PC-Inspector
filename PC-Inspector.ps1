@@ -1296,6 +1296,14 @@ function Get-DriverInventory {
         foreach ($package in $installedPackages) {
             $packageInf = [string]$package.Driver
             if ($packageInf) { $packageMap[$packageInf] = $package }
+            # Also index the original INF filename so printer-driver metadata
+            # can be matched without assuming an OEM published INF name.
+            if ($package.OriginalFileName) {
+                $originalInf = [System.IO.Path]::GetFileName([string]$package.OriginalFileName)
+                if ($originalInf -and -not $packageMap.ContainsKey($originalInf)) {
+                    $packageMap[$originalInf] = $package
+                }
+            }
         }
         $dismAvailable = $true
         $dismStatus = "consultado"
@@ -1319,6 +1327,10 @@ function Get-DriverInventory {
 
     try {
         $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
+        $pnpDriverMap = @{}
+        foreach ($knownDriver in $pnpDrivers) {
+            if ($knownDriver.DeviceID) { $pnpDriverMap[[string]$knownDriver.DeviceID] = $knownDriver }
+        }
         foreach ($driver in $pnpDrivers) {
             $deviceId = [string]$driver.DeviceID
             $deviceProperties = @{}
@@ -1328,7 +1340,7 @@ function Get-DriverInventory {
             }
 
             if ($deviceId -and $pnpPropertyCommand) {
-                $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath")
+                $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath","DEVPKEY_Device_Parent","DEVPKEY_Device_ContainerId","DEVPKEY_Device_Class","DEVPKEY_Device_Service")
                 foreach ($propertyName in $propertyNames) {
                     try {
                         foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyName -ErrorAction Stop)) {
@@ -1449,6 +1461,30 @@ function Get-DriverInventory {
                 $details.Add("Código de configuração: $($pnpEntity.ConfigManagerErrorCode)")
             }
 
+            # Keep composite-device relationships as context only. Metadata from
+            # the parent is never copied into the child device's own fields.
+            $parentId = [string]$deviceProperties["DEVPKEY_Device_Parent"]
+            if ($parentId) {
+                $parentDescription = "Dispositivo pai: $parentId"
+                if ($pnpEntityMap.ContainsKey($parentId)) {
+                    $parentEntity = $pnpEntityMap[$parentId]
+                    $parentName = if ($parentEntity.Name) { [string]$parentEntity.Name } elseif ($parentEntity.Caption) { [string]$parentEntity.Caption } else { "" }
+                    if ($parentName) { $parentDescription += " ($parentName)" }
+                }
+                if ($pnpDriverMap.ContainsKey($parentId)) {
+                    $parentDriver = $pnpDriverMap[$parentId]
+                    $parentManufacturer = [string]$parentDriver.Manufacturer
+                    if ($parentManufacturer) { $parentDescription += "; fabricante informado para o pai: $parentManufacturer" }
+                }
+                $details.Add($parentDescription)
+            }
+            $containerId = [string]$deviceProperties["DEVPKEY_Device_ContainerId"]
+            if ($containerId) { $details.Add("ContainerId: $containerId") }
+            $deviceClass = [string]$deviceProperties["DEVPKEY_Device_Class"]
+            if ($deviceClass) { $details.Add("Classe PnP: $deviceClass") }
+            $deviceService = [string]$deviceProperties["DEVPKEY_Device_Service"]
+            if ($deviceService) { $details.Add("Serviço PnP: $deviceService") }
+
             $propertyFriendlyName = [string]$deviceProperties["DEVPKEY_Device_FriendlyName"]
             $propertyDeviceDesc = [string]$deviceProperties["DEVPKEY_Device_DeviceDesc"]
             $propertyManufacturer = [string]$deviceProperties["DEVPKEY_Device_Manufacturer"]
@@ -1491,6 +1527,121 @@ function Get-DriverInventory {
             Fabricante="";Fornecedor="";Versão="";Assinatura="Não avaliada";"Metadado PnP"="";"Assinatura do pacote"="Não avaliada";Signatário="";Arquivo=""
             INF="";Identificador="";Detalhes=$_.Exception.Message
         })
+    }
+
+    # Printer queues are logical print endpoints, not physical PnP devices.
+    # Enrich them through the PrintManagement subsystem without conflating
+    # queue metadata with the device inventory above.
+    $getPrinterCommand = Get-Command Get-Printer -ErrorAction SilentlyContinue
+    $getPrinterDriverCommand = Get-Command Get-PrinterDriver -ErrorAction SilentlyContinue
+    if ($getPrinterCommand -and $getPrinterDriverCommand) {
+        try {
+            $printerDriverMap = @{}
+            foreach ($printerDriver in @(Get-PrinterDriver -ErrorAction Stop)) {
+                if ($printerDriver.Name) { $printerDriverMap[[string]$printerDriver.Name] = $printerDriver }
+            }
+
+            foreach ($printer in @(Get-Printer -ErrorAction Stop)) {
+                $driverName = [string]$printer.DriverName
+                $printDriver = if ($driverName -and $printerDriverMap.ContainsKey($driverName)) {
+                    $printerDriverMap[$driverName]
+                } else { $null }
+
+                $manufacturer = if ($printDriver.Manufacturer) { [string]$printDriver.Manufacturer } else { "" }
+                $provider = if ($printDriver.Provider) { [string]$printDriver.Provider } else { "" }
+                $infPath = if ($printDriver.InfPath) { [string]$printDriver.InfPath } else { "" }
+                $infName = if ($infPath) { [System.IO.Path]::GetFileName($infPath) } else { "" }
+                $packageInfo = if ($infName -and $packageMap.ContainsKey($infName)) { $packageMap[$infName] } else { $null }
+                $packageSignature = if (-not $dismAvailable) {
+                    "Não consultada: $dismStatus"
+                } elseif (-not $packageInfo) {
+                    "Não confirmada: pacote INF não localizado no DISM"
+                } elseif ([string]$packageInfo.DriverSignature -eq "Signed") {
+                    "Assinado (Windows/DISM)"
+                } elseif ([string]$packageInfo.DriverSignature -eq "Unsigned") {
+                    "Não assinado (Windows/DISM)"
+                } else {
+                    "Não confirmado (Windows/DISM)"
+                }
+
+                $signer = ""
+                $packageDetails = ""
+                if ($packageInfo) {
+                    if (-not $catalogCache.ContainsKey($infName)) {
+                        $catPath = ""
+                        if ($packageInfo.OriginalFileName -and $packageInfo.CatalogFile) {
+                            $catPath = Join-Path (Split-Path ([string]$packageInfo.OriginalFileName)) ([string]$packageInfo.CatalogFile)
+                        }
+                        $catStatus = "Não localizado"
+                        $catSigner = ""
+                        if ($catPath -and (Test-Path -LiteralPath $catPath -PathType Leaf)) {
+                            try {
+                                $cat = Get-AuthenticodeSignature -LiteralPath $catPath -ErrorAction Stop
+                                $catStatus = [string]$cat.Status
+                                if ($cat.SignerCertificate) {
+                                    $catSigner = [string]$cat.SignerCertificate.GetNameInfo(
+                                        [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false
+                                    )
+                                }
+                            } catch { $catStatus = "Não verificada" }
+                        }
+                        $catalogCache[$infName] = [pscustomobject]@{ Status = $catStatus; Signer = $catSigner }
+                    }
+                    $catalogInfo = $catalogCache[$infName]
+                    $packageDetails = "Catálogo: $($catalogInfo.Status)"
+                    $signer = [string]$catalogInfo.Signer
+                }
+
+                $version = ""
+                foreach ($candidatePath in @([string]$printDriver.Path, [string]$printDriver.DataFile, [string]$printDriver.ConfigFile)) {
+                    if ($candidatePath -and (Test-Path -LiteralPath $candidatePath -PathType Leaf)) {
+                        try {
+                            $fileVersion = [string](Get-Item -LiteralPath $candidatePath -ErrorAction Stop).VersionInfo.FileVersion
+                            if ($fileVersion) { $version = $fileVersion; break }
+                        } catch { }
+                    }
+                }
+
+                $details = [System.Collections.Generic.List[string]]::new()
+                if ($driverName) { $details.Add("Driver de impressão: $driverName") }
+                if ($printer.PortName) { $details.Add("Porta: $($printer.PortName)") }
+                if ($printDriver -and $printDriver.DataFile) { $details.Add("DataFile: $($printDriver.DataFile)") }
+                if ($printDriver -and $printDriver.ConfigFile) { $details.Add("ConfigFile: $($printDriver.ConfigFile)") }
+                if ($packageDetails) { $details.Add($packageDetails) }
+                if (-not $printDriver) { $details.Add("O Windows não retornou os metadados do driver associado à fila.") }
+
+                $rows.Add([pscustomobject]@{
+                    Categoria = "Impressora (fila)"
+                    Nome = [string]$printer.Name
+                    Dispositivo = [string]$printer.PortName
+                    Estado = [string]$printer.PrinterStatus
+                    Inicialização = ""
+                    Fabricante = $manufacturer
+                    Fornecedor = $provider
+                    Versão = $version
+                    Assinatura = if ($packageInfo -and [string]$packageInfo.DriverSignature -eq "Signed") {
+                        "Pacote assinado (Windows/DISM)"
+                    } elseif ($packageInfo -and [string]$packageInfo.DriverSignature -eq "Unsigned") {
+                        "Pacote não assinado (Windows/DISM)"
+                    } else {
+                        "Não confirmada pelo subsistema de impressão"
+                    }
+                    "Metadado PnP" = "Não aplicável: fila lógica"
+                    "Assinatura do pacote" = $packageSignature
+                    Signatário = $signer
+                    Arquivo = if ($printDriver -and $printDriver.Path) { [string]$printDriver.Path } else { "Não informado pelo subsistema de impressão" }
+                    INF = $infName
+                    Identificador = [string]$printer.Name
+                    Detalhes = ($details -join "; ")
+                })
+            }
+        } catch {
+            $rows.Add([pscustomobject]@{
+                Categoria="Impressora (fila)";Nome="Consulta indisponível";Dispositivo="";Estado="";Inicialização=""
+                Fabricante="";Fornecedor="";Versão="";Assinatura="Não avaliada";"Metadado PnP"="Não aplicável";"Assinatura do pacote"="Não avaliada";Signatário="";Arquivo=""
+                INF="";Identificador="";Detalhes=$_.Exception.Message
+            })
+        }
     }
 
     return $rows | Sort-Object Categoria, Nome, Identificador
