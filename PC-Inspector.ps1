@@ -549,12 +549,28 @@ function Format-StartupTaskTrigger {
 }
 
 function Get-StartupApprovalStatus {
-    param([string]$Name, [string]$Location)
+    param([string]$Name, [string]$Location, [string]$Command)
 
-    if ([string]::IsNullOrWhiteSpace($Name)) { return "Estado não confirmado" }
+    # StartupApproved names for Startup-folder shortcuts may include the .lnk extension,
+    # while Win32_StartupCommand.Name commonly omits it.
+    $candidateNames = [System.Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($Name)) { $candidateNames.Add($Name) }
+    if (-not [string]::IsNullOrWhiteSpace($Command)) {
+        $commandText = [Environment]::ExpandEnvironmentVariables($Command.Trim().Trim('"'))
+        $firstToken = ($commandText -split '\s+', 2)[0].Trim('"')
+        try { $commandFile = [System.IO.Path]::GetFileName($firstToken) } catch { $commandFile = "" }
+        if ($commandFile -match '(?i)\.lnk$') {
+            if (-not ($candidateNames -contains $commandFile)) { $candidateNames.Add($commandFile) }
+            $withoutExtension = [System.IO.Path]::GetFileNameWithoutExtension($commandFile)
+            if ($withoutExtension -and -not ($candidateNames -contains $withoutExtension)) {
+                $candidateNames.Add($withoutExtension)
+            }
+        }
+    }
+    if ($candidateNames.Count -eq 0) { return "Estado não confirmado" }
 
-    # StartupApproved is Windows' read-only record of user-approved startup state.
-    # Search the loaded user and machine hives; never infer enabled from a missing value.
+    # Location helps narrow the registry branch. If it is ambiguous, inspect all
+    # StartupApproved branches but accept only a unique, consistent state.
     $subPaths = @()
     if ($Location -match '(?i)Startup') {
         $subPaths = @("Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder")
@@ -594,11 +610,14 @@ function Get-StartupApprovalStatus {
                     try {
                         $key = $baseKey.OpenSubKey($fullPath, $false)
                         if (-not $key) { continue }
-                        if ($key.GetValueNames() -contains $Name) {
-                            $value = $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                            if ($value -is [byte[]] -and $value.Length -gt 0) {
-                                if ($value[0] -eq 0x02) { $states.Add("Habilitado") }
-                                elseif ($value[0] -eq 0x03) { $states.Add("Desabilitado") }
+                        $valueNames = @($key.GetValueNames())
+                        foreach ($candidateName in $candidateNames) {
+                            if ($valueNames -contains $candidateName) {
+                                $value = $key.GetValue($candidateName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                                if ($value -is [byte[]] -and $value.Length -gt 0) {
+                                    if ($value[0] -eq 0x02 -or $value[0] -eq 0x06) { $states.Add("Habilitado") }
+                                    elseif ($value[0] -eq 0x03 -or $value[0] -eq 0x07) { $states.Add("Desabilitado") }
+                                }
                             }
                         }
                     } catch { }
@@ -626,7 +645,7 @@ function Get-StartupInventory {
             $command = [string]$entry.Command
             $executable = Resolve-StartupExecutable -Command $command
             $assessment = Get-StartupFileAssessment -Executable $executable -EntryName ([string]$entry.Name)
-            $startupState = Get-StartupApprovalStatus -Name ([string]$entry.Name) -Location ([string]$entry.Location)
+            $startupState = Get-StartupApprovalStatus -Name ([string]$entry.Name) -Location ([string]$entry.Location) -Command $command
             $rows.Add([pscustomobject]@{
                 Tipo = "Programa de inicialização"
                 Nome = [string]$entry.Name
