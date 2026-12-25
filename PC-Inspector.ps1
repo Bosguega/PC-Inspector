@@ -1288,6 +1288,7 @@ function Get-DriverInventory {
     $packageMap = @{}
     $catalogCache = @{}
     $dismAvailable = $false
+    $pnpPropertyCommand = Get-Command Get-PnpDeviceProperty -ErrorAction SilentlyContinue
     try {
         $installedPackages = @(Get-WindowsDriver -Online -All -ErrorAction Stop)
         foreach ($package in $installedPackages) {
@@ -1300,7 +1301,18 @@ function Get-DriverInventory {
     try {
         $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
         foreach ($driver in $pnpDrivers) {
+            $deviceId = [string]$driver.DeviceID
+            $deviceProperties = @{}
+            if ($deviceId -and $pnpPropertyCommand) {
+                try {
+                    $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath")
+                    foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyNames -ErrorAction SilentlyContinue)) {
+                        if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
+                    }
+                } catch { }
+            }
             $infName = [string]$driver.InfName
+            if (-not $infName -and $deviceProperties["DEVPKEY_Device_DriverInfPath"]) { $infName = [string]$deviceProperties["DEVPKEY_Device_DriverInfPath"] }
             $packageInfo = $null
             $packageSignature = if ($dismAvailable) { "Pacote não localizado no DISM" } else { "Não consultada: DISM indisponível" }
             $catalogSigner = [string]$driver.Signer
@@ -1369,22 +1381,37 @@ function Get-DriverInventory {
             if ($driver.DriverDate) { $details.Add("Data do driver: $($driver.DriverDate)") }
             if ($packageDetails) { $details.Add($packageDetails) }
 
+            $propertyFriendlyName = [string]$deviceProperties["DEVPKEY_Device_FriendlyName"]
+            $propertyDeviceDesc = [string]$deviceProperties["DEVPKEY_Device_DeviceDesc"]
+            $propertyManufacturer = [string]$deviceProperties["DEVPKEY_Device_Manufacturer"]
+            $propertyProvider = [string]$deviceProperties["DEVPKEY_Device_DriverProvider"]
+            $propertyVersion = [string]$deviceProperties["DEVPKEY_Device_DriverVersion"]
+            $friendlyName = if ($driver.FriendlyName) { [string]$driver.FriendlyName } elseif ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($propertyFriendlyName) { $propertyFriendlyName } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } else { "" }
+            $deviceName = if ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } elseif ($propertyFriendlyName) { $propertyFriendlyName } else { "" }
+            $manufacturerName = if ($driver.Manufacturer) { [string]$driver.Manufacturer } elseif ($propertyManufacturer) { $propertyManufacturer } else { "" }
+            $providerName = if ($driver.DriverProviderName) { [string]$driver.DriverProviderName } elseif ($propertyProvider) { $propertyProvider } else { "" }
+            $versionName = ""
+            $rawVersion = [string]$driver.DriverVersion
+            if ($rawVersion -match '^\d+(\.\d+){1,3}$') { $versionName = $rawVersion }
+            elseif ($rawVersion) { $details.Add("Versão WMI ignorada: formato não reconhecido") }
+            if (-not $versionName -and $propertyVersion -match '^\d+(\.\d+){1,3}$') { $versionName = $propertyVersion }
+
             $rows.Add([pscustomobject]@{
                 Categoria = "Dispositivo (PnP)"
-                Nome = if ($driver.FriendlyName) { [string]$driver.FriendlyName } else { [string]$driver.DeviceName }
-                Dispositivo = [string]$driver.DeviceName
+                Nome = $friendlyName
+                Dispositivo = $deviceName
                 Estado = "Não consultado nesta classe"
                 Inicialização = ""
-                Fabricante = [string]$driver.Manufacturer
-                Fornecedor = [string]$driver.DriverProviderName
-                Versão = [string]$driver.DriverVersion
+                Fabricante = $manufacturerName
+                Fornecedor = $providerName
+                Versão = $versionName
                 Assinatura = $pnpSignature
                 "Metadado PnP" = $pnpMetadata
                 "Assinatura do pacote" = $packageSignature
                 Signatário = $catalogSigner
                 Arquivo = "Não fornecido por Win32_PnPSignedDriver"
                 INF = $infName
-                Identificador = [string]$driver.DeviceID
+                Identificador = $deviceId
                 Detalhes = ($details -join "; ")
             })
         }
