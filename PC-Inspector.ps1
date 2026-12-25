@@ -711,7 +711,7 @@ function Get-StartupInventory {
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";Fabricante="";Assinatura="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
     }
 
     try {
@@ -785,7 +785,6 @@ function Get-StartupInventory {
                 $actionDetails.Add("O Agendador não retornou detalhes de ação para esta tarefa")
             }
 
-            $firstAssessment = $assessments | Select-Object -First 1
             if ($assessments.Count -gt 0) {
                 $manufacturer = (($assessments | ForEach-Object { $_.Fabricante } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 $signature = (($assessments | ForEach-Object { $_.Assinatura } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
