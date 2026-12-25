@@ -1201,8 +1201,10 @@ function Get-DriverInventory {
 
             $driverPath = $driverPath -replace '(?i)^\\SystemRoot', $env:SystemRoot
             $driverPath = $driverPath -replace '(?i)^SystemRoot', $env:SystemRoot
-            $driverPath = $driverPath -replace '(?i)^\\\?\?\\', ''
-            if ($driverPath -match '^(?i)system32\\') { $driverPath = Join-Path $env:SystemRoot $driverPath }
+            if ($driverPath.StartsWith('\??\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $driverPath = $driverPath.Substring(4)
+            }
+            if ($driverPath -match '(?i)^system32\\') { $driverPath = Join-Path $env:SystemRoot $driverPath }
 
             $manufacturer = "Não identificado"
             $version = ""
