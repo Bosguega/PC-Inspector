@@ -1289,6 +1289,7 @@ function Get-DriverInventory {
     $catalogCache = @{}
     $pnpEntityMap = @{}
     $dismAvailable = $false
+    $dismDiagnostic = ""
 
     # Enrich PnP driver records with the device entity exposed by Windows.
     # This is an optional metadata source; failure must not affect signature assessment.
@@ -1305,14 +1306,27 @@ function Get-DriverInventory {
             if ($packageInf) { $packageMap[$packageInf] = $package }
         }
         $dismAvailable = $true
-    } catch { }
+    } catch {
+        $dismDiagnostic = [string]$_.Exception.Message
+        if (-not $dismDiagnostic) { $dismDiagnostic = "Falha não especificada" }
+    }
 
     try {
         $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
         foreach ($driver in $pnpDrivers) {
             $deviceId = [string]$driver.DeviceID
             $entityInfo = if ($deviceId -and $pnpEntityMap.ContainsKey($deviceId)) { $pnpEntityMap[$deviceId] } else { $null }
+            $deviceProperties = @{}
+            if ($deviceId -and (Get-Command Get-PnpDeviceProperty -ErrorAction SilentlyContinue)) {
+                try {
+                    $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath")
+                    foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyNames -ErrorAction Stop)) {
+                        if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
+                    }
+                } catch { }
+            }
             $infName = [string]$driver.InfName
+            if (-not $infName -and $deviceProperties["DEVPKEY_Device_DriverInfPath"]) { $infName = [string]$deviceProperties["DEVPKEY_Device_DriverInfPath"] }
             $packageInfo = $null
             $packageSignature = if ($dismAvailable) { "Pacote não localizado no DISM" } else { "Não consultada: DISM indisponível" }
             $catalogSigner = [string]$driver.Signer
@@ -1380,6 +1394,7 @@ function Get-DriverInventory {
             $details = [System.Collections.Generic.List[string]]::new()
             if ($driver.DriverDate) { $details.Add("Data do driver: $($driver.DriverDate)") }
             if ($packageDetails) { $details.Add($packageDetails) }
+            if (-not $dismAvailable -and $dismDiagnostic) { $details.Add("DISM indisponível: $dismDiagnostic") }
             if ($entityInfo) {
                 if ($entityInfo.Status) { $details.Add("Status do dispositivo: $($entityInfo.Status)") }
                 if ($null -ne $entityInfo.ConfigManagerErrorCode) {
@@ -1387,9 +1402,81 @@ function Get-DriverInventory {
                 }
             }
 
-            $friendlyName = if ($driver.FriendlyName) { [string]$driver.FriendlyName } elseif ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($entityInfo.Name) { [string]$entityInfo.Name } else { "" }
-            $deviceName = if ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($entityInfo.Name) { [string]$entityInfo.Name } else { "" }
-            $manufacturerName = if ($driver.Manufacturer) { [string]$driver.Manufacturer } elseif ($entityInfo.Manufacturer) { [string]$entityInfo.Manufacturer } else { "" }
+            $propertyFriendlyName = [string]$deviceProperties["DEVPKEY_Device_FriendlyName"]
+            $propertyDeviceDesc = [string]$deviceProperties["DEVPKEY_Device_DeviceDesc"]
+            $propertyManufacturer = [string]$deviceProperties["DEVPKEY_Device_Manufacturer"]
+            $propertyProvider = [string]$deviceProperties["DEVPKEY_Device_DriverProvider"]
+            $propertyVersion = [string]$deviceProperties["DEVPKEY_Device_DriverVersion"]
+            $friendlyName = if ($driver.FriendlyName) { [string]$driver.FriendlyName } elseif ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($entityInfo.Name) { [string]$entityInfo.Name } elseif ($propertyFriendlyName) { $propertyFriendlyName } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } else { "" }
+            $deviceName = if ($driver.DeviceName) { [string]$driver.DeviceName } elseif ($entityInfo.Name) { [string]$entityInfo.Name } elseif ($propertyDeviceDesc) { $propertyDeviceDesc } elseif ($propertyFriendlyName) { $propertyFriendlyName } else { "" }
+            $manufacturerName = if ($driver.Manufacturer) { [string]$driver.Manufacturer } elseif ($entityInfo.Manufacturer) { [string]$entityInfo.Manufacturer } elseif ($propertyManufacturer) { $propertyManufacturer } else { "" }
+            $providerName = if ($driver.DriverProviderName) { [string]$driver.DriverProviderName } elseif ($propertyProvider) { $propertyProvider } else { "" }
+            $versionName = ""
+            $rawVersion = [string]$driver.DriverVersion
+            if ($rawVersion -match '^\d+(?:\.\d+){1,3}
+
+            $rows.Add([pscustomobject]@{
+                Categoria = "Dispositivo (PnP)"
+                Nome = $friendlyName
+                Dispositivo = $deviceName
+                Estado = if ($entityInfo) { "Consultado via Win32_PnPEntity" } else { "Não consultado: entidade PnP indisponível" }
+                Inicialização = ""
+                Fabricante = $manufacturerName
+                Fornecedor = $providerName
+                Versão = $versionName
+                Assinatura = $pnpSignature
+                "Metadado PnP" = $pnpMetadata
+                "Assinatura do pacote" = $packageSignature
+                Signatário = $catalogSigner
+                Arquivo = "Não fornecido por Win32_PnPSignedDriver"
+                INF = $infName
+                Identificador = [string]$driver.DeviceID
+                Detalhes = ($details -join "; ")
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{
+            Categoria="Dispositivo (PnP)";Nome="Consulta indisponível";Dispositivo="";Estado="";Inicialização=""
+            Fabricante="";Fornecedor="";Versão="";Assinatura="Não avaliada";"Metadado PnP"="";"Assinatura do pacote"="Não avaliada";Signatário="";Arquivo=""
+            INF="";Identificador="";Detalhes=$_.Exception.Message
+        })
+    }
+
+    return $rows | Sort-Object Categoria, Nome, Identificador
+}
+) { $versionName = $rawVersion } elseif ($rawVersion) { $details.Add("Versão WMI ignorada: formato não reconhecido") }
+            if (-not $versionName -and $propertyVersion -match '^\d+(?:\.\d+){1,3}
+
+            $rows.Add([pscustomobject]@{
+                Categoria = "Dispositivo (PnP)"
+                Nome = $friendlyName
+                Dispositivo = $deviceName
+                Estado = if ($entityInfo) { "Consultado via Win32_PnPEntity" } else { "Não consultado: entidade PnP indisponível" }
+                Inicialização = ""
+                Fabricante = $manufacturerName
+                Fornecedor = [string]$driver.DriverProviderName
+                Versão = [string]$driver.DriverVersion
+                Assinatura = $pnpSignature
+                "Metadado PnP" = $pnpMetadata
+                "Assinatura do pacote" = $packageSignature
+                Signatário = $catalogSigner
+                Arquivo = "Não fornecido por Win32_PnPSignedDriver"
+                INF = $infName
+                Identificador = [string]$driver.DeviceID
+                Detalhes = ($details -join "; ")
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{
+            Categoria="Dispositivo (PnP)";Nome="Consulta indisponível";Dispositivo="";Estado="";Inicialização=""
+            Fabricante="";Fornecedor="";Versão="";Assinatura="Não avaliada";"Metadado PnP"="";"Assinatura do pacote"="Não avaliada";Signatário="";Arquivo=""
+            INF="";Identificador="";Detalhes=$_.Exception.Message
+        })
+    }
+
+    return $rows | Sort-Object Categoria, Nome, Identificador
+}
+) { $versionName = $propertyVersion }
 
             $rows.Add([pscustomobject]@{
                 Categoria = "Dispositivo (PnP)"
