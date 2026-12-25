@@ -548,6 +548,76 @@ function Format-StartupTaskTrigger {
     return (($descriptions | Select-Object -Unique) -join "; ")
 }
 
+function Get-StartupApprovalStatus {
+    param([string]$Name, [string]$Location)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return "Estado não confirmado" }
+
+    # StartupApproved is Windows' read-only record of user-approved startup state.
+    # Search the loaded user and machine hives; never infer enabled from a missing value.
+    $subPaths = @()
+    if ($Location -match '(?i)Startup') {
+        $subPaths = @("Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder")
+    } elseif ($Location -match '(?i)Run') {
+        $subPaths = @(
+            "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+            "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32"
+        )
+    } else {
+        $subPaths = @(
+            "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+            "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32",
+            "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
+        )
+    }
+
+    $states = [System.Collections.Generic.List[string]]::new()
+    $hives = @(
+        [Microsoft.Win32.RegistryHive]::CurrentUser,
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryHive]::Users
+    )
+
+    foreach ($hive in $hives) {
+        $baseKey = $null
+        try {
+            $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Default)
+            $roots = @("")
+            if ($hive -eq [Microsoft.Win32.RegistryHive]::Users) {
+                $roots = @($baseKey.GetSubKeyNames() | Where-Object { $_ -match '^S-1-' })
+            }
+
+            foreach ($root in $roots) {
+                foreach ($subPath in $subPaths) {
+                    $fullPath = if ($root) { "$root\$subPath" } else { $subPath }
+                    $key = $null
+                    try {
+                        $key = $baseKey.OpenSubKey($fullPath, $false)
+                        if (-not $key) { continue }
+                        if ($key.GetValueNames() -contains $Name) {
+                            $value = $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                            if ($value -is [byte[]] -and $value.Length -gt 0) {
+                                if ($value[0] -eq 0x02) { $states.Add("Habilitado") }
+                                elseif ($value[0] -eq 0x03) { $states.Add("Desabilitado") }
+                            }
+                        }
+                    } catch { }
+                    finally {
+                        if ($key) { $key.Dispose() }
+                    }
+                }
+            }
+        } catch { }
+        finally {
+            if ($baseKey) { $baseKey.Dispose() }
+        }
+    }
+
+    $uniqueStates = @($states | Select-Object -Unique)
+    if ($uniqueStates.Count -eq 1) { return $uniqueStates[0] }
+    return "Estado não confirmado"
+}
+
 function Get-StartupInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
@@ -556,11 +626,12 @@ function Get-StartupInventory {
             $command = [string]$entry.Command
             $executable = Resolve-StartupExecutable -Command $command
             $assessment = Get-StartupFileAssessment -Executable $executable -EntryName ([string]$entry.Name)
+            $startupState = Get-StartupApprovalStatus -Name ([string]$entry.Name) -Location ([string]$entry.Location)
             $rows.Add([pscustomobject]@{
                 Tipo = "Programa de inicialização"
                 Nome = [string]$entry.Name
                 Usuário = [string]$entry.User
-                Estado = "Registrado para iniciar"
+                Estado = $startupState
                 Gatilho = "Logon/inicialização"
                 Fabricante = $assessment.Fabricante
                 Assinatura = $assessment.Assinatura
