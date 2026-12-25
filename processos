@@ -1,0 +1,284 @@
+PC Inspector — Processos
+Copiado em: 25/12/2026 03:10:11
+
+Processo	PID	Uso de memória (MB)	Contexto	Assinatura	Caminho
+AdobeIPCBroker.exe	18360	10.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Common Files\Adobe\Adobe Desktop Common\IPCBox\AdobeIPCBroker.exe
+AggregatorHost.exe	8184	17	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+ApplicationFrameHost.exe	15380	52.1	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\ApplicationFrameHost.exe
+aswEngSrv.exe	14620	319.3	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+aswidsagent.exe	16560	146	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+audiodg.exe	3952	20	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+AVGSvc.exe	3876	299.6	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+avgToolsSvc.exe	5040	71.5	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+AVGUI.exe	14764	35.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\AVG\Antivirus\AVGUI.exe
+AVGUI.exe	9380	54.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\AVG\Antivirus\AVGUI.exe
+AVGUI.exe	16572	42.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\AVG\Antivirus\AVGUI.exe
+AVGUI.exe	17152	47.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\AVG\Antivirus\AVGUI.exe
+brave.exe	6860	84.2	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	392	90.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	25960	264	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	2504	480.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	12228	51.2	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	21848	47.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	7652	150.2	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	13820	60.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	7112	117.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	6292	35.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	9132	48.3	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	2508	24	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	7508	20.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	20000	19.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	15420	738	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	11664	9.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	12000	382.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+brave.exe	10996	159.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe
+BraveCrashHandler.exe	28228	0.2	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Update\1.3.361.151\BraveCrashHandler.exe
+BraveCrashHandler64.exe	7792	0.2	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\BraveSoftware\Update\1.3.361.151\BraveCrashHandler64.exe
+CCXProcess.exe	8672	3.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Adobe\Adobe Creative Cloud Experience\CCXProcess.exe
+ChatGPT.exe	11828	43.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	14776	68.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	20692	69.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	18080	19.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	9720	176.2	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	22236	59.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	2404	26	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	2176	196.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	24688	45.3	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+ChatGPT.exe	27868	9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe
+codex.exe	12580	74.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\resources\codex.exe
+codex-computer-use-swift.exe	13524	42.7	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\resources\cua_node\bin\node_modules\@oai\sky\bin\windows\swift\x64\codex-computer-use-swift.exe
+codex-windows-sandbox-service.exe	27288	21.4	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+conhost.exe	16464	7.9	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\conhost.exe
+conhost.exe	27492	6.9	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\conhost.exe
+conhost.exe	25976	0.4	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\conhost.exe
+conhost.exe	25708	7.1	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\conhost.exe
+conhost.exe	18512	7	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\conhost.exe
+conhost.exe	6460	6.8	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\conhost.exe
+crashpad_handler.exe	9572	5.7	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+CrossDeviceResume.exe	24924	53.3	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\CrossDeviceResume.exe
+CrossDeviceService.exe	17836	122.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\MicrosoftWindows.CrossDevice_1.26102.73.0_x64__cw5n1h2txyewy\CrossDeviceService.exe
+csrss.exe	960	7.6	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+csrss.exe	7132	8.6	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+ctfmon.exe	10332	36.9	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+dasHost.exe	2720	12.6	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+dfx.exe	10752	39	Caminho disponível; origem precisa ser avaliada	Assinatura: HashMismatch	C:\Program Files (x86)\DFX\dfx.exe
+DfxSharedApp32.exe	23340	8.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\DFX\Universal\Apps\DfxSharedApp32.exe
+DfxSharedApp64.exe	12788	8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\DFX\Universal\Apps\DfxSharedApp64.exe
+dwm.exe	18164	93	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+E_YATIN8E.EXE	23312	14.3	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\spool\drivers\x64\3\E_YATIN8E.EXE
+E_YATIN8E.EXE	6152	14.4	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\spool\drivers\x64\3\E_YATIN8E.EXE
+EEventManager.exe	13304	14.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\EPSON Software\Event Manager\EEventManager.exe
+EPCP.exe	5524	32.2	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+EpicGamesLauncher.exe	22076	100.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Users\mro_l\AppData\Local\Epic Games\Launcher\EpicGamesLauncher.exe
+EPPCCMON.EXE	17120	12.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\EPSON Software\Epson Printer Connection Checker\EPPCCMON.EXE
+escsvc64.exe	5456	7.1	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+explorer.exe	10864	330.1	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\Explorer.EXE
+FileCoAuth.exe	19940	38.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Microsoft OneDrive\26.218.1108.0006\FileCoAuth.exe
+FileSyncHelper.exe	18604	28.1	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+fontdrvhost.exe	25844	6.2	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+fontdrvhost.exe	1328	3.9	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+GameInputRedistService.exe	5484	15.7	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+gamingservices.exe	6044	43.3	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+gamingservicesnet.exe	6068	12.1	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+GooglePlayGamesServices.exe	5468	121.1	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+hasplms.exe	5548	12.6	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+hasplmv.exe	8896	7.3	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+LockApp.exe	23128	111.8	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\SystemApps\Microsoft.LockApp_cw5n1h2txyewy\LockApp.exe
+logi_lamparray_service.AMD64.exe	5492	13.9	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+lsass.exe	1132	36.1	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+LWEMon.exe	8364	17.3	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Logitech\Gaming Software\LWEMon.exe
+Memory Compression	2628	1114.7	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+MicrosoftStartFeedProvider.exe	14236	37.9	Caminho disponível; origem precisa ser avaliada	Não assinado	C:\Program Files\WindowsApps\Microsoft.StartExperiencesApp_1.398.10.0_x64__8wekyb3d8bbwe\MicrosoftStartFeedProvider\MicrosoftStartFeedProvider.exe
+MidiSrv.exe	25216	29	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+MpDefenderCoreService.exe	5608	23.7	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+MQRDCrashpadHandler.exe	22788	8.2	Caminho disponível; origem precisa ser avaliada	Não assinado	C:\Program Files\Oculus\Support\oculus-remote-desktop\MQRDCrashpadHandler.exe
+msedge.exe	10088	43.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+msedge.exe	14804	64.7	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+msedge.exe	27672	28.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+msedge.exe	1772	55.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+msedge.exe	18284	148.7	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+msedge.exe	27220	20.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+msedge.exe	7772	12.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+msedgewebview2.exe	21700	53.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	14828	1.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	27312	12.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	18344	19.3	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	20500	109.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	10432	40	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	18012	64	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	17776	129.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	9932	2.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	11760	20.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	18976	115.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	15500	55.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	4620	21.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	7856	1.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	26344	13.2	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	11432	11.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	23308	45.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	16644	68.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	8356	12.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	24644	131.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+msedgewebview2.exe	15104	118	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe
+node.exe	15428	57.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Adobe\Adobe Creative Cloud Experience\libs\node.exe
+node.exe	19712	28.3	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1130-87-0_26.1130.87.0_x64__3k8sg7r9htsxt\dependencies\node\bin\node.exe
+novapdfs.exe	5476	30.9	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+nvcontainer.exe	13544	36.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\NVIDIA Corporation\NvContainer\nvcontainer.exe
+nvcontainer.exe	5580	44	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+NVDisplay.Container.exe	5184	42.7	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+NVDisplay.Container.exe	2704	38.1	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+NVIDIA Web Helper.exe	10692	1.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\NVIDIA Corporation\NvNode\NVIDIA Web Helper.exe
+OneDrive.exe	18272	97.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Microsoft OneDrive\OneDrive.exe
+OneDrive.Sync.Service.exe	23256	19.4	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Microsoft OneDrive\26.218.1108.0006\OneDrive.Sync.Service.exe
+OpenConsole.exe	16680	10.3	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\OpenConsole.exe
+OVRRedir.exe	10540	12.3	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+OVRServer_x64.exe	27216	102.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Oculus\Support\oculus-runtime\OVRServer_x64.exe
+OVRServiceLauncher.exe	5600	66.5	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+PhoneExperienceHost.exe	2716	126.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\Microsoft.YourPhone_1.26112.114.0_x64__8wekyb3d8bbwe\PhoneExperienceHost.exe
+powershell.exe	10200	62.3	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+powershell.exe	20668	214.4	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+Registry	224	19.3	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+RemoteDesktopCompanion.exe	3192	45.1	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\Oculus\Support\oculus-remote-desktop\RemoteDesktopCompanion.exe
+RuntimeBroker.exe	5888	14.2	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\RuntimeBroker.exe
+RuntimeBroker.exe	23380	24.8	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\RuntimeBroker.exe
+RuntimeBroker.exe	26076	41.9	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\RuntimeBroker.exe
+RuntimeBroker.exe	21352	21.6	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\RuntimeBroker.exe
+RuntimeBroker.exe	18124	46.8	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\RuntimeBroker.exe
+RuntimeBroker.exe	28416	12.5	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\RuntimeBroker.exe
+RuntimeBroker.exe	21156	15.2	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\RuntimeBroker.exe
+SearchHost.exe	21736	116.5	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe
+SearchIndexer.exe	6484	40.2	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+SecurityHealthService.exe	18088	23.5	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+SecurityHealthSystray.exe	20360	13.8	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\SecurityHealthSystray.exe
+services.exe	1056	20.9	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+ShellExperienceHost.exe	26140	88.6	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe
+ShellHost.exe	23696	59	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\shellhost.exe
+sihost.exe	24408	51.4	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\sihost.exe
+smss.exe	712	1.5	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+splwow64.exe	14260	13.8	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\splwow64.exe
+spoolsv.exe	5172	22.3	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+StartMenuExperienceHost.exe	13396	144.1	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe
+steam.exe	7864	115.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\steam.exe
+steamservice.exe	26812	14.2	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+steamwebhelper.exe	16056	32.8	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe
+steamwebhelper.exe	9180	62.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe
+steamwebhelper.exe	20872	149.9	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe
+steamwebhelper.exe	6064	19.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe
+steamwebhelper.exe	24220	251	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe
+steamwebhelper.exe	15376	14.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe
+steamwebhelper.exe	8420	55.6	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe
+svchost.exe	3352	19.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3252	10.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3400	11	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3464	12.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3468	10.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3244	11.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2908	18.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	12584	34.1	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\System32\svchost.exe
+svchost.exe	2916	9.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3172	25.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3116	11.2	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3592	10	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	4340	15	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	4252	9.3	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	4800	9	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	20640	10.3	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	4896	12.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	4172	29	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3692	27.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3684	20.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3808	12.4	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3228	15.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3864	18.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2388	20.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2264	8.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3816	14.7	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\system32\svchost.exe
+svchost.exe	1964	15.3	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2580	10.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2220	7.4	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1584	14.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	780	12.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1644	15.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2204	22.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	8	17.4	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2772	18.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	14932	10.4	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1440	22.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1288	41.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2900	7.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2824	18	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1564	12.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1952	19.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	27000	10.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1944	9.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1604	23.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	1936	7.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	20616	26.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	27640	16.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	11160	9.2	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2540	17.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	18156	10.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	17228	31.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	2244	16.2	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	3664	7.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	4208	30.9	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	26660	7.2	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	23776	24.9	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5188	13.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	19216	30.6	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\system32\svchost.exe
+svchost.exe	4828	16.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	13896	26	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\system32\svchost.exe
+svchost.exe	5828	11.3	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	15544	7.4	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	9508	41.9	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\system32\svchost.exe
+svchost.exe	16416	8.3	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	27128	10	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	24404	21.8	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\system32\svchost.exe
+svchost.exe	23464	11.8	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\system32\svchost.exe
+svchost.exe	26908	30.2	Host de serviços do Windows	Assinatura válida	C:\WINDOWS\system32\svchost.exe
+svchost.exe	16372	8.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5588	9.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5572	64.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5892	17.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	7800	22.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	9944	11.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5556	25.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5256	10.3	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5200	12.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5508	22	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5532	47.2	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	5516	7.2	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	7440	10.5	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	10380	5.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	10280	11.9	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	10548	35.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	16048	25.1	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	11332	45.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	10236	9.8	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	8660	27.7	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	8608	12.9	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	9244	15.9	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	10024	14.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+svchost.exe	9900	9.6	Host de serviços do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+System	4	27.5	Núcleo do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+System Idle Process	0	0	Núcleo do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+SystemSettings.exe	23632	4.7	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\ImmersiveControlPanel\SystemSettings.exe
+TabTip.exe	24464	66.7	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+taskhostw.exe	20456	22.4	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\system32\taskhostw.exe
+taskhostw.exe	27144	32.3	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+TextInputHost.exe	24480	87.5	Executável localizado na pasta do Windows	Assinatura válida	C:\WINDOWS\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\TextInputHost.exe
+unsecapp.exe	18072	9.1	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+UserOOBEBroker.exe	2384	10.9	Executável localizado na pasta do Windows	Assinatura válida	C:\Windows\System32\oobe\UserOOBEBroker.exe
+Video.UI.exe	13628	3.8	Caminho disponível; origem precisa ser avaliada	Não assinado	C:\Program Files\WindowsApps\Microsoft.ZuneVideo_10.26091.10011.0_x64__8wekyb3d8bbwe\Video.UI.exe
+WhatsApp.Root.exe	25524	268.5	Caminho disponível; origem precisa ser avaliada	Não assinado	C:\Program Files\WindowsApps\5319275A.WhatsAppDesktop_2.2646.103.0_x64__cv1g1gvanyjgm\WhatsApp.Root.exe
+WidgetBoard.exe	22544	31.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\MicrosoftWindows.Client.WebExperience_526.28801.60.0_x64__cw5n1h2txyewy\WidgetBoard.exe
+WidgetService.exe	12796	30.5	Caminho disponível; origem precisa ser avaliada	Não assinado	C:\Program Files\WindowsApps\Microsoft.WidgetsPlatformRuntime_1.6.23.0_x64__8wekyb3d8bbwe\WidgetService\WidgetService.exe
+WindowsTerminal.exe	19584	90.5	Caminho disponível; origem precisa ser avaliada	Assinatura válida	C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe
+wininit.exe	792	10.7	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+winlogon.exe	16028	15.4	Componente central do Windows	Não consultada (caminho indisponível)	Caminho não acessível
+WmiPrvSE.exe	1216	21	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+WmiPrvSE.exe	19352	42.6	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+wsc_proxy.exe	2924	14.2	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+WUDFHost.exe	6972	7.1	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+WUDFHost.exe	1360	9.3	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
+XboxService.exe	5540	11.5	Origem não confirmada (caminho indisponível)	Não consultada (caminho indisponível)	Caminho não acessível
