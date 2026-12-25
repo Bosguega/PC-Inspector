@@ -1184,7 +1184,7 @@ function Get-ServiceInventory {
 function Get-DriverInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
 
-    # Kernel and file-system drivers: evaluate the actual .sys file when its path is available.
+    # Kernel and file-system drivers: evaluate the actual driver file when available.
     try {
         $systemDrivers = @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop)
         foreach ($driver in $systemDrivers) {
@@ -1286,8 +1286,8 @@ function Get-DriverInventory {
         })
     }
 
-    # PnP metadata is not the final authority: cross-check each INF package with DISM.
-    # Cache by INF so a package shared by several devices is queried only once.
+    # PnP metadata is cross-checked against the installed INF package through DISM.
+    # Cache by INF so packages shared by multiple devices are queried only once.
     $packageCache = @{}
     try {
         $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
@@ -1298,7 +1298,123 @@ function Get-DriverInventory {
             $catalogSigner = [string]$driver.Signer
             $packageDetails = ""
 
-            if ($infName -and $infName -match '(?i)^oem\d+\.inf
+            if ($infName -and $infName -match '(?i)^oem\d+\.inf$') {
+                if (-not $packageCache.ContainsKey($infName)) {
+                    try {
+                        $package = @(Get-WindowsDriver -Online -Driver $infName -ErrorAction Stop | Select-Object -First 1)
+                        if ($package.Count -gt 0) {
+                            $packageInfo = $package[0]
+                            $catPath = ""
+                            if ($packageInfo.OriginalFileName -and $packageInfo.CatalogFile) {
+                                $catPath = Join-Path (Split-Path ([string]$packageInfo.OriginalFileName)) ([string]$packageInfo.CatalogFile)
+                            }
+                            $catStatus = ""
+                            $catSigner = ""
+                            if ($catPath -and (Test-Path -LiteralPath $catPath -PathType Leaf)) {
+                                try {
+                                    $cat = Get-AuthenticodeSignature -LiteralPath $catPath -ErrorAction Stop
+                                    $catStatus = [string]$cat.Status
+                                    if ($cat.SignerCertificate) {
+                                        $catSigner = [string]$cat.SignerCertificate.GetNameInfo(
+                                            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
+                                            $false
+                                        )
+                                    }
+                                } catch { $catStatus = "Não verificada" }
+                            }
+                            $packageCache[$infName] = [pscustomobject]@{
+                                DriverSignature = [string]$packageInfo.DriverSignature
+                                CatalogStatus = $catStatus
+                                CatalogSigner = $catSigner
+                                PackageFound = $true
+                            }
+                        } else {
+                            $packageCache[$infName] = [pscustomobject]@{
+                                DriverSignature = ""; CatalogStatus = ""; CatalogSigner = ""; PackageFound = $false
+                            }
+                        }
+                    } catch {
+                        $packageCache[$infName] = [pscustomobject]@{
+                            DriverSignature = ""; CatalogStatus = ""; CatalogSigner = ""; PackageFound = $false
+                        }
+                    }
+                }
+                $packageInfo = $packageCache[$infName]
+                if ($packageInfo.PackageFound) {
+                    if ($packageInfo.DriverSignature -eq "Signed") {
+                        $packageSignature = "Assinado (Windows/DISM)"
+                    } elseif ($packageInfo.DriverSignature -eq "Unsigned") {
+                        $packageSignature = "Não assinado (Windows/DISM)"
+                    } else {
+                        $packageSignature = "Não confirmado (Windows/DISM)"
+                    }
+                    if ($packageInfo.CatalogStatus) {
+                        $packageDetails = "Catálogo: $($packageInfo.CatalogStatus)"
+                    } else {
+                        $packageDetails = "Catálogo: não localizado ou não avaliado"
+                    }
+                    if ($packageInfo.CatalogSigner) { $catalogSigner = [string]$packageInfo.CatalogSigner }
+                } else {
+                    $packageSignature = "Não consultada: pacote indisponível"
+                }
+            } elseif ($infName) {
+                $packageSignature = "Não consultada: INF não publicado (OEM)"
+            }
+
+            $pnpMetadata = if ($driver.IsSigned -eq $true) {
+                "Assinado"
+            } elseif ($driver.IsSigned -eq $false) {
+                "Não assinado"
+            } else {
+                "Não informado"
+            }
+
+            if ($packageInfo -and $packageInfo.PackageFound -and $packageInfo.DriverSignature -eq "Signed") {
+                $pnpSignature = if ($driver.IsSigned -eq $false) {
+                    "Pacote assinado (Windows; divergência no metadado PnP)"
+                } else {
+                    "Pacote assinado (Windows)"
+                }
+            } elseif ($packageInfo -and $packageInfo.PackageFound -and $packageInfo.DriverSignature -eq "Unsigned") {
+                $pnpSignature = "Pacote não assinado (Windows)"
+            } elseif ($driver.IsSigned -eq $true) {
+                $pnpSignature = "Assinado (metadado PnP; pacote não confirmado)"
+            } elseif ($driver.IsSigned -eq $false) {
+                $pnpSignature = "Não confirmado (metadado PnP indica não assinado)"
+            } else {
+                $pnpSignature = "Não informado pelo Windows"
+            }
+
+            $details = [System.Collections.Generic.List[string]]::new()
+            if ($driver.DriverDate) { $details.Add("Data do driver: $($driver.DriverDate)") }
+            if ($packageDetails) { $details.Add($packageDetails) }
+
+            $rows.Add([pscustomobject]@{
+                Categoria = "Dispositivo (PnP)"
+                Nome = if ($driver.FriendlyName) { [string]$driver.FriendlyName } else { [string]$driver.DeviceName }
+                Dispositivo = [string]$driver.DeviceName
+                Estado = "Não consultado nesta classe"
+                Inicialização = ""
+                Fabricante = [string]$driver.Manufacturer
+                Fornecedor = [string]$driver.DriverProviderName
+                Versão = [string]$driver.DriverVersion
+                Assinatura = $pnpSignature
+                "Metadado PnP" = $pnpMetadata
+                "Assinatura do pacote" = $packageSignature
+                Signatário = $catalogSigner
+                Arquivo = "Não fornecido por Win32_PnPSignedDriver"
+                INF = $infName
+                Identificador = [string]$driver.DeviceID
+                Detalhes = ($details -join "; ")
+            })
+        }
+    } catch {
+        $rows.Add([pscustomobject]@{
+            Categoria="Dispositivo (PnP)";Nome="Consulta indisponível";Dispositivo="";Estado="";Inicialização=""
+            Fabricante="";Fornecedor="";Versão="";Assinatura="Não avaliada";"Metadado PnP"="";"Assinatura do pacote"="Não avaliada";Signatário="";Arquivo=""
+            INF="";Identificador="";Detalhes=$_.Exception.Message
+        })
+    }
 
     return $rows | Sort-Object Categoria, Nome, Identificador
 }
