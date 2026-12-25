@@ -1,5 +1,5 @@
 PC Inspector — Drivers
-Copiado em: 25/12/2026 19:41:41
+Copiado em: 25/12/2026 20:24:04
 
 Categoria	Nome	Dispositivo	Estado	Inicialização	Fabricante	Fornecedor	Versão	Assinatura	Metadado PnP	Assinatura do pacote	Signatário	Arquivo	INF	Identificador	Detalhes
 Dispositivo (PnP)			Não consultado nesta classe					Não informado pelo Windows	Não informado	Pacote não localizado no DISM		Não fornecido por Win32_PnPSignedDriver		HTREE\ROOT\0	Código de configuração: CM_PROB_NONE; ContainerId: {00000000-0000-0000-FFFF-FFFFFFFFFFFF}
