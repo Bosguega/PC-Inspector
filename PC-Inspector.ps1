@@ -647,9 +647,9 @@ function Get-StartupApprovalStatus {
 function Resolve-StartupComServer {
     param([string]$ClassId)
 
-    if ([string]::IsNullOrWhiteSpace($ClassId)) { return "" }
+    if ([string]::IsNullOrWhiteSpace($ClassId)) { return $null }
     $guid = $ClassId.Trim().Trim("{}")
-    if ($guid -notmatch '^[0-9a-fA-F-]{36}$') { return "" }
+    if ($guid -notmatch '^[0-9a-fA-F-]{36}$') { return $null }
 
     $baseKey = $null
     try {
@@ -658,7 +658,7 @@ function Resolve-StartupComServer {
             [Microsoft.Win32.RegistryView]::Default
         )
 
-        # 1. Traditional COM registration.
+        # 1. Traditional COM registration: in-process DLL or local EXE server.
         foreach ($serverKeyName in @("CLSID\{$guid}\InprocServer32", "CLSID\{$guid}\LocalServer32")) {
             $serverKey = $null
             try {
@@ -674,7 +674,11 @@ function Resolve-StartupComServer {
                     $serverPath = $Matches[1].Trim('"')
                 }
                 if ($serverPath) {
-                    return [Environment]::ExpandEnvironmentVariables($serverPath)
+                    return [pscustomobject]@{
+                        Path = [Environment]::ExpandEnvironmentVariables($serverPath)
+                        Source = "COM tradicional"
+                        Service = ""
+                    }
                 }
             } catch { }
             finally {
@@ -682,9 +686,101 @@ function Resolve-StartupComServer {
             }
         }
 
-        # 2. Packaged COM registrations used by modern Windows apps.
-        # Their classes live below PackagedCom\Package\<package>\Class\<CLSID>
-        # or PackagedCom\Package\<package>\Server\<index>, not necessarily CLSID.
+        # 2. COM classes hosted by a Windows service:
+        # CLSID -> AppID -> LocalService -> Services\<name>\Parameters\ServiceDll.
+        $classKey = $null
+        try {
+            $classKey = $baseKey.OpenSubKey("CLSID\{$guid}", $false)
+            if ($classKey) {
+                $appId = [string]$classKey.GetValue("AppID")
+                if ($appId) {
+                    $appIdKey = $null
+                    try {
+                        $appIdKey = $baseKey.OpenSubKey(("AppID\" + $appId), $false)
+                        if ($appIdKey) {
+                            $serviceName = [string]$appIdKey.GetValue("LocalService")
+                            if ($serviceName) {
+                                $serviceKey = $null
+                                try {
+                                    $machineKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+                                        [Microsoft.Win32.RegistryHive]::LocalMachine,
+                                        [Microsoft.Win32.RegistryView]::Default
+                                    )
+                                    try {
+                                        $serviceKey = $machineKey.OpenSubKey(
+                                            ("SYSTEM\CurrentControlSet\Services\" + $serviceName),
+                                            $false
+                                        )
+                                        if ($serviceKey) {
+                                            $parametersKey = $null
+                                            try {
+                                                $parametersKey = $serviceKey.OpenSubKey("Parameters", $false)
+                                                $rawDll = if ($parametersKey) {
+                                                    [string]$parametersKey.GetValue("ServiceDll")
+                                                } else { "" }
+
+                                                if ($rawDll) {
+                                                    $dllPath = [Environment]::ExpandEnvironmentVariables($rawDll.Trim().Trim('"'))
+                                                    $dllPath = $dllPath -replace '(?i)^\\SystemRoot', $env:SystemRoot
+                                                    if (-not [System.IO.Path]::IsPathRooted($dllPath)) {
+                                                        $dllPath = Join-Path $env:SystemRoot $dllPath
+                                                    }
+                                                    return [pscustomobject]@{
+                                                        Path = $dllPath
+                                                        Source = "Serviço COM ($serviceName) — ServiceDll"
+                                                        Service = $serviceName
+                                                    }
+                                                }
+                                            } finally {
+                                                if ($parametersKey) { $parametersKey.Dispose() }
+                                            }
+
+                                            # Some LocalService registrations point to a standalone EXE
+                                            # rather than a svchost-hosted ServiceDll.
+                                            $rawImage = [string]$serviceKey.GetValue("ImagePath")
+                                            if (-not $rawImage) {
+                                                try {
+                                                    $serviceObject = Get-CimInstance Win32_Service -Filter "Name='$serviceName'" -ErrorAction Stop
+                                                    if ($serviceObject) { $rawImage = [string]$serviceObject.PathName }
+                                                } catch { }
+                                            }
+                                            if ($rawImage) {
+                                                $image = [Environment]::ExpandEnvironmentVariables($rawImage.Trim())
+                                                $image = $image -replace '(?i)^\\SystemRoot', $env:SystemRoot
+                                                $imagePath = ""
+                                                if ($image -match '^"([^"]+)"') {
+                                                    $imagePath = $Matches[1]
+                                                } elseif ($image -match '(?i)^(.+?\.(?:exe|dll|sys))(?:\s|$)') {
+                                                    $imagePath = $Matches[1].Trim('"')
+                                                }
+                                                if ($imagePath) {
+                                                    return [pscustomobject]@{
+                                                        Path = $imagePath
+                                                        Source = "Serviço COM ($serviceName) — executável"
+                                                        Service = $serviceName
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        if ($serviceKey) { $serviceKey.Dispose() }
+                                        if ($machineKey) { $machineKey.Dispose() }
+                                    }
+                                } catch { }
+                            }
+                        }
+                    } catch { }
+                    finally {
+                        if ($appIdKey) { $appIdKey.Dispose() }
+                    }
+                }
+            }
+        } catch { }
+        finally {
+            if ($classKey) { $classKey.Dispose() }
+        }
+
+        # 3. Packaged COM registrations used by modern Windows apps.
         $packagesKey = $null
         try {
             $packagesKey = $baseKey.OpenSubKey("PackagedCom\Package", $false)
@@ -695,8 +791,6 @@ function Resolve-StartupComServer {
                         $packageKey = $packagesKey.OpenSubKey($packageName, $false)
                         if (-not $packageKey) { continue }
 
-                        # The class registration points to its server through ServerId.
-                        # Read the matching Server\<ServerId> key; it does not need a ClassId value.
                         $classKey = $null
                         $serverKey = $null
                         try {
@@ -738,10 +832,18 @@ function Resolve-StartupComServer {
 
                             $expandedExecutable = [Environment]::ExpandEnvironmentVariables($rawExecutable.Trim().Trim('"'))
                             if ([System.IO.Path]::IsPathRooted($expandedExecutable)) {
-                                return $expandedExecutable
+                                return [pscustomobject]@{
+                                    Path = $expandedExecutable
+                                    Source = "Packaged COM"
+                                    Service = ""
+                                }
                             }
                             if ($packageLocation) {
-                                return [System.IO.Path]::GetFullPath((Join-Path $packageLocation $expandedExecutable))
+                                return [pscustomobject]@{
+                                    Path = [System.IO.Path]::GetFullPath((Join-Path $packageLocation $expandedExecutable))
+                                    Source = "Packaged COM"
+                                    Service = ""
+                                }
                             }
                         } finally {
                             if ($serverKey) { $serverKey.Dispose() }
@@ -761,7 +863,7 @@ function Resolve-StartupComServer {
     finally {
         if ($baseKey) { $baseKey.Dispose() }
     }
-    return ""
+    return $null
 }
 
 function Get-StartupInventory {
@@ -835,12 +937,15 @@ function Get-StartupInventory {
                     $actionTypes.Add("Executável")
                 } elseif ($className -match '(?i)ComHandlerAction') {
                     $classId = [string]$action.ClassId
-                    $serverPath = Resolve-StartupComServer -ClassId $classId
+                    $serverInfo = Resolve-StartupComServer -ClassId $classId
                     $actionTypes.Add("Manipulador COM")
                     $detail = if ($classId) { "Manipulador COM (CLSID: $classId)" } else { "Manipulador COM (CLSID não informado)" }
-                    if ($serverPath) {
+                    if ($serverInfo -and $serverInfo.Path) {
+                        $serverPath = [string]$serverInfo.Path
                         $components.Add($serverPath)
                         $detail += " | Servidor: $serverPath"
+                        if ($serverInfo.Service) { $detail += " | Serviço: $($serverInfo.Service)" }
+                        if ($serverInfo.Source) { $detail += " | Resolução: $($serverInfo.Source)" }
                         $assessments.Add((Get-StartupFileAssessment -Executable $serverPath -EntryName $task.TaskName -TaskPath $task.TaskPath))
                     } else {
                         $detail += " | Servidor COM não localizado no Registro"
