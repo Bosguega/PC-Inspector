@@ -695,64 +695,57 @@ function Resolve-StartupComServer {
                         $packageKey = $packagesKey.OpenSubKey($packageName, $false)
                         if (-not $packageKey) { continue }
 
-                        $candidateKeys = [System.Collections.Generic.List[object]]::new()
-                        $classKey = $packageKey.OpenSubKey("Class\{$guid}", $false)
-                        if ($classKey) { $candidateKeys.Add($classKey) }
+                        # The class registration points to its server through ServerId.
+                        # Read the matching Server\<ServerId> key; it does not need a ClassId value.
+                        $classKey = $null
+                        $serverKey = $null
+                        try {
+                            $classKey = $packageKey.OpenSubKey("Class\{$guid}", $false)
+                            if (-not $classKey) { continue }
 
-                        $serverRoot = $packageKey.OpenSubKey("Server", $false)
-                        if ($serverRoot) {
-                            foreach ($serverName in $serverRoot.GetSubKeyNames()) {
-                                $serverKey = $serverRoot.OpenSubKey($serverName, $false)
-                                if (-not $serverKey) { continue }
-                                $serverClassId = [string]$serverKey.GetValue("ClassId")
-                                if ($serverClassId.Trim().Trim("{}") -ieq $guid) {
-                                    $candidateKeys.Add($serverKey)
-                                } else {
-                                    $serverKey.Dispose()
-                                }
+                            $serverId = [string]$classKey.GetValue("ServerId")
+                            if ([string]::IsNullOrWhiteSpace($serverId)) { continue }
+
+                            $serverKey = $packageKey.OpenSubKey(("Server\" + $serverId), $false)
+                            if (-not $serverKey) { continue }
+
+                            $rawExecutable = [string]$serverKey.GetValue("Executable")
+                            if ([string]::IsNullOrWhiteSpace($rawExecutable)) {
+                                $rawExecutable = [string]$serverKey.GetValue("DllPath")
                             }
-                            $serverRoot.Dispose()
-                        }
+                            if ([string]::IsNullOrWhiteSpace($rawExecutable)) { continue }
 
-                        foreach ($candidateKey in $candidateKeys) {
-                            try {
-                                $rawExecutable = [string]$candidateKey.GetValue("Executable")
-                                if ([string]::IsNullOrWhiteSpace($rawExecutable)) {
-                                    $rawExecutable = [string]$candidateKey.GetValue("DllPath")
-                                }
-                                if ([string]::IsNullOrWhiteSpace($rawExecutable)) { continue }
-
-                                $packageLocation = ""
-                                if (-not $script:PackageLocationCache) { $script:PackageLocationCache = @{} }
-                                if ($script:PackageLocationCache.ContainsKey($packageName)) {
-                                    $packageLocation = [string]$script:PackageLocationCache[$packageName]
-                                } else {
+                            $packageLocation = ""
+                            if (-not $script:PackageLocationCache) { $script:PackageLocationCache = @{} }
+                            if ($script:PackageLocationCache.ContainsKey($packageName)) {
+                                $packageLocation = [string]$script:PackageLocationCache[$packageName]
+                            } else {
+                                try {
+                                    $package = Get-AppxPackage -AllUsers -ErrorAction Stop |
+                                        Where-Object { $_.PackageFullName -eq $packageName } |
+                                        Select-Object -First 1
+                                    if ($package) { $packageLocation = [string]$package.InstallLocation }
+                                } catch {
                                     try {
-                                        $package = Get-AppxPackage -AllUsers -ErrorAction Stop |
+                                        $package = Get-AppxPackage -ErrorAction Stop |
                                             Where-Object { $_.PackageFullName -eq $packageName } |
                                             Select-Object -First 1
                                         if ($package) { $packageLocation = [string]$package.InstallLocation }
-                                    } catch {
-                                        try {
-                                            $package = Get-AppxPackage -ErrorAction Stop |
-                                                Where-Object { $_.PackageFullName -eq $packageName } |
-                                                Select-Object -First 1
-                                            if ($package) { $packageLocation = [string]$package.InstallLocation }
-                                        } catch { }
-                                    }
-                                    $script:PackageLocationCache[$packageName] = $packageLocation
+                                    } catch { }
                                 }
-
-                                $expandedExecutable = [Environment]::ExpandEnvironmentVariables($rawExecutable.Trim().Trim('"'))
-                                if ([System.IO.Path]::IsPathRooted($expandedExecutable)) {
-                                    return $expandedExecutable
-                                }
-                                if ($packageLocation) {
-                                    return [System.IO.Path]::GetFullPath((Join-Path $packageLocation $expandedExecutable))
-                                }
-                            } finally {
-                                if ($candidateKey) { $candidateKey.Dispose() }
+                                $script:PackageLocationCache[$packageName] = $packageLocation
                             }
+
+                            $expandedExecutable = [Environment]::ExpandEnvironmentVariables($rawExecutable.Trim().Trim('"'))
+                            if ([System.IO.Path]::IsPathRooted($expandedExecutable)) {
+                                return $expandedExecutable
+                            }
+                            if ($packageLocation) {
+                                return [System.IO.Path]::GetFullPath((Join-Path $packageLocation $expandedExecutable))
+                            }
+                        } finally {
+                            if ($serverKey) { $serverKey.Dispose() }
+                            if ($classKey) { $classKey.Dispose() }
                         }
                     } catch { }
                     finally {
