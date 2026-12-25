@@ -1,4 +1,4 @@
-# PC Inspector - testes automatizados das funções puras
+﻿# PC Inspector - testes automatizados das funções puras
 # Compatível com Windows PowerShell 5.1 e PowerShell 7.
 # Não inicia a interface, não consulta o sistema e não altera arquivos do Windows.
 
