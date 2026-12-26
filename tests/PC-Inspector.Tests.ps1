@@ -79,8 +79,8 @@ foreach ($functionName in $functionsToLoad) {
 # Test-SafeFilePath uses a stub for Test-Path so tests never depend on
 # files, permissions, or directories present on the machine running the suite.
 $script:MockPathResults = @{
-    "C:\\Tests\\exists.exe" = $true
-    "\\\\server\\share\\tool.exe" = $true
+    "C:\Tests\exists.exe" = $true
+    "\\server\share\tool.exe" = $true
 }
 $script:MockPathError = $false
 function Test-Path {
@@ -95,16 +95,16 @@ function Test-Path {
 
 # Test-SafeFilePath
 Invoke-Test "Caminho absoluto existente é aceito" {
-    Assert-Equal "Existing path" $true (Test-SafeFilePath "C:\\Tests\\exists.exe")
+    Assert-Equal "Existing path" $true (Test-SafeFilePath "C:\Tests\exists.exe")
 }
 Invoke-Test "Caminho absoluto inexistente é rejeitado" {
-    Assert-Equal "Missing path" $false (Test-SafeFilePath "C:\\Tests\\missing.exe")
+    Assert-Equal "Missing path" $false (Test-SafeFilePath "C:\Tests\missing.exe")
 }
 Invoke-Test "Caminho UNC absoluto pode ser aceito" {
-    Assert-Equal "UNC path" $true (Test-SafeFilePath "\\\\server\\share\\tool.exe")
+    Assert-Equal "UNC path" $true (Test-SafeFilePath "\\server\share\tool.exe")
 }
 Invoke-Test "Caminho relativo é rejeitado sem consultar o sistema" {
-    Assert-Equal "Relative path" $false (Test-SafeFilePath "tools\\app.exe")
+    Assert-Equal "Relative path" $false (Test-SafeFilePath "tools\app.exe")
 }
 Invoke-Test "Caminho vazio é rejeitado" {
     Assert-Equal "Empty path" $false (Test-SafeFilePath "")
@@ -113,12 +113,12 @@ Invoke-Test "Caminho nulo é rejeitado" {
     Assert-Equal "Null path" $false (Test-SafeFilePath $null)
 }
 Invoke-Test "Caminho com delimitadores de placeholder é rejeitado" {
-    Assert-Equal "Placeholder path" $false (Test-SafeFilePath "C:\\Tests\\<app>.exe")
+    Assert-Equal "Placeholder path" $false (Test-SafeFilePath "C:\Tests\<app>.exe")
 }
 Invoke-Test "Falha na consulta de existência retorna falso" {
     $script:MockPathError = $true
     try {
-        Assert-Equal "Path query failure" $false (Test-SafeFilePath "C:\\Tests\\exists.exe")
+        Assert-Equal "Path query failure" $false (Test-SafeFilePath "C:\Tests\exists.exe")
     } finally {
         $script:MockPathError = $false
     }
