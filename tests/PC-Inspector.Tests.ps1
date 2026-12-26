@@ -57,6 +57,7 @@ if ($parseErrors.Count -gt 0) {
 # Import only the functions under test. The WinForms interface and all
 # Windows inventory queries remain unloaded and are never executed.
 $functionsToLoad = @(
+    "Test-SafeFilePath",
     "Get-ProcessContext",
     "Get-NetworkAddressScope",
     "Mask-NetworkEndpoint"
