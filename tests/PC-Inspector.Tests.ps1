@@ -76,6 +76,54 @@ foreach ($functionName in $functionsToLoad) {
     Invoke-Expression $functionAst.Extent.Text
 }
 
+# Test-SafeFilePath uses a stub for Test-Path so tests never depend on
+# files, permissions, or directories present on the machine running the suite.
+$script:MockPathResults = @{
+    "C:\\Tests\\exists.exe" = $true
+    "\\\\server\\share\\tool.exe" = $true
+}
+$script:MockPathError = $false
+function Test-Path {
+    param(
+        [string]$LiteralPath,
+        [string]$PathType,
+        [string]$ErrorAction
+    )
+    if ($script:MockPathError) { throw "Falha simulada de Test-Path." }
+    return [bool]$script:MockPathResults[$LiteralPath]
+}
+
+# Test-SafeFilePath
+Invoke-Test "Caminho absoluto existente é aceito" {
+    Assert-Equal "Existing path" $true (Test-SafeFilePath "C:\\Tests\\exists.exe")
+}
+Invoke-Test "Caminho absoluto inexistente é rejeitado" {
+    Assert-Equal "Missing path" $false (Test-SafeFilePath "C:\\Tests\\missing.exe")
+}
+Invoke-Test "Caminho UNC absoluto pode ser aceito" {
+    Assert-Equal "UNC path" $true (Test-SafeFilePath "\\\\server\\share\\tool.exe")
+}
+Invoke-Test "Caminho relativo é rejeitado sem consultar o sistema" {
+    Assert-Equal "Relative path" $false (Test-SafeFilePath "tools\\app.exe")
+}
+Invoke-Test "Caminho vazio é rejeitado" {
+    Assert-Equal "Empty path" $false (Test-SafeFilePath "")
+}
+Invoke-Test "Caminho nulo é rejeitado" {
+    Assert-Equal "Null path" $false (Test-SafeFilePath $null)
+}
+Invoke-Test "Caminho com delimitadores de placeholder é rejeitado" {
+    Assert-Equal "Placeholder path" $false (Test-SafeFilePath "C:\\Tests\\<app>.exe")
+}
+Invoke-Test "Falha na consulta de existência retorna falso" {
+    $script:MockPathError = $true
+    try {
+        Assert-Equal "Path query failure" $false (Test-SafeFilePath "C:\\Tests\\exists.exe")
+    } finally {
+        $script:MockPathError = $false
+    }
+}
+
 # Get-ProcessContext
 Invoke-Test "Processo PID 4 é classificado como núcleo do Windows" {
     Assert-Equal "PID 4" "Núcleo do Windows" (Get-ProcessContext -Name "System" -ProcessId 4 -Path "")
@@ -170,6 +218,21 @@ Invoke-Test "IPv6 loopback permanece visível" {
 }
 Invoke-Test "IPv6 público mascara os quatro grupos finais e mantém a porta" {
     Assert-Equal "IPv6 public mask" "[2001:0db8:85a3:0000:****:****:****:****]:443" (Mask-NetworkEndpoint "[2001:db8:85a3::8a2e:370:7334]:443")
+}
+Invoke-Test "IPv4 privado 10/8 mascara somente o último octeto" {
+    Assert-Equal "Private 10/8 mask" "10.0.0.*:8080" (Mask-NetworkEndpoint "10.0.0.25:8080")
+}
+Invoke-Test "IPv6 ULA preserva os quatro primeiros grupos e a porta" {
+    Assert-Equal "IPv6 ULA mask" "[fd12:3456:789a:bcde:****:****:****:****]:8443" (Mask-NetworkEndpoint "[fd12:3456:789a:bcde:1234:5678:9abc:def0]:8443")
+}
+Invoke-Test "IPv6 não especificado permanece visível" {
+    Assert-Equal "IPv6 wildcard endpoint" "[::]:443" (Mask-NetworkEndpoint "[::]:443")
+}
+Invoke-Test "Endpoint sem porta não é alterado" {
+    Assert-Equal "Endpoint without port" "8.8.8.8" (Mask-NetworkEndpoint "8.8.8.8")
+}
+Invoke-Test "Texto que não é endpoint permanece inalterado" {
+    Assert-Equal "Non-endpoint text" "conexão local" (Mask-NetworkEndpoint "conexão local")
 }
 
 Write-Host ""
