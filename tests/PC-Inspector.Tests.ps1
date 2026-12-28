@@ -303,6 +303,21 @@ Invoke-Test "Progresso da coleta permite processar eventos e sinalizar cancelame
         throw "O marcador de progresso não bombeia eventos ou não verifica cancelamento."
     }
 }
+Invoke-Test "Propriedades PnP são consultadas em lote por dispositivo" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-DriverInventory"
+    }, $true)
+    if ($null -eq $node) { throw "Get-DriverInventory não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch 'Get-PnpDeviceProperty\s+-InstanceId\s+\$deviceId\s+-KeyName\s+\$propertyNames') {
+        throw "A consulta PnP não usa o lote de propriedades."
+    }
+    if ($body -match 'foreach\s*\(\$propertyName\s+in\s+\$propertyNames\s*\)') {
+        throw "Ainda existe uma consulta individual por propriedade."
+    }
+}
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
