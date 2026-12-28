@@ -558,8 +558,10 @@ function Get-StartupFileAssessment {
                         Status = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
                         Publisher = $publisher
                     }
+                    $script:PublisherCache[(Get-FileCacheKey -Path $Executable)] = [string]$publisher
                 } catch {
                     $script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)] = [pscustomobject]@{Status="Não verificada";Publisher=""}
+                    $script:PublisherCache[(Get-FileCacheKey -Path $Executable)] = ""
                 }
             }
         }
@@ -1064,7 +1066,7 @@ function Get-StartupInventory {
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
     }
     return $rows
 }
@@ -1152,11 +1154,16 @@ function Get-ServiceInventory {
                     if ($targetFile.VersionInfo.CompanyName) { $manufacturer = [string]$targetFile.VersionInfo.CompanyName }
                 } catch { }
 
-                if (-not $script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $targetPath))) {
+                $targetCacheKey = Get-FileCacheKey -Path $targetPath
+                if (-not $script:SignatureCache.ContainsKey($targetCacheKey)) {
                     try {
                         $targetSig = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
-                        $script:SignatureCache[(Get-FileCacheKey -Path $targetPath)] = if ($targetSig.Status -eq "Valid") { "Assinatura válida" } elseif ($targetSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($targetSig.Status)" }
-                    } catch { $script:SignatureCache[(Get-FileCacheKey -Path $targetPath)] = "Não verificada" }
+                        $script:SignatureCache[$targetCacheKey] = if ($targetSig.Status -eq "Valid") { "Assinatura válida" } elseif ($targetSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($targetSig.Status)" }
+                        $script:PublisherCache[$targetCacheKey] = Get-AuthenticodeSignerName -Signature $targetSig
+                    } catch {
+                        $script:SignatureCache[$targetCacheKey] = "Não verificada"
+                        $script:PublisherCache[$targetCacheKey] = ""
+                    }
                 }
                 $signature = [string]$script:SignatureCache[(Get-FileCacheKey -Path $targetPath)]
 
