@@ -161,6 +161,9 @@ Invoke-Test "Pasta Windows é informação de localização" {
 Invoke-Test "Program Files é informação de localização" {
     Assert-Equal "Program Files location" "Localização: Program Files" (Get-StartupLocationContext -Executable "C:\Program Files\Vendor\app.exe")
 }
+Invoke-Test "Program Files x86 é informação de localização" {
+    Assert-Equal "Program Files x86 location" "Localização: Program Files" (Get-StartupLocationContext -Executable "C:\Program Files (x86)\Vendor\app.exe")
+}
 Invoke-Test "Fornecedor desconhecido não recebe classificação de confiança por caminho" {
     Assert-Equal "Unknown location" "Localização não classificada" (Get-StartupLocationContext -Executable "D:\Temp\app.exe")
 }
