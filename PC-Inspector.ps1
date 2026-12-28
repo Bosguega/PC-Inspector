@@ -55,6 +55,35 @@ function Get-SafeValue {
     try { & $Action } catch { $Default }
 }
 
+function ConvertTo-FirewallProfileLabel {
+    param([string]$Name)
+    switch -Regex ($Name) {
+        '^(?i:Domain)$' { return "Domínio" }
+        '^(?i:Private)$' { return "Privado" }
+        '^(?i:Public)$' { return "Público" }
+        default { return $Name }
+    }
+}
+
+function Get-DefenderHistoryLabel {
+    param([int]$Count)
+    if ($Count -gt 0) { return "$Count registro(s) no histórico" }
+    return "Nenhum registro no histórico"
+}
+
+function Get-StartupLocationContext {
+    param([string]$Executable, [string]$TaskPath = "")
+    if ($TaskPath -like "\Microsoft\Windows\*") { return "Localização: pasta de tarefas Microsoft/Windows" }
+    if ($Executable -match '^[A-Za-z]:\Windows\') { return "Localização: pasta do Windows" }
+    if ($Executable -match '^[A-Za-z]:\Program Files(?: \(x86\))?\') { return "Localização: Program Files" }
+    return "Localização não classificada"
+}
+
+function Get-ShortcutExecutablePath {
+    param([string]$TargetPath, [string]$Arguments = "")
+    return [string]$TargetPath
+}
+
 function Get-ProcessInventory {
     $items = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
         $p = $_
@@ -88,16 +117,7 @@ function Get-ProcessInventory {
             $signature = $script:SignatureCache[$path]
         }
         $context = Get-ProcessContext -Name $p.Name -ProcessId $p.ProcessId -Path $path
-        if ($path -and $signature -eq "Assinatura válida" -and $context -eq "Caminho disponível; origem precisa ser avaliada") {
-            $publisher = Get-ExecutablePublisher -Path $path
-            if ($publisher) {
-                if ($publisher -match '(?i)Microsoft|Google|Adobe|Brave|Valve|Epic Games|Electronic Arts|Blizzard|GOG|Proton|Gen Digital|AVG|Logitech|Epson|NVIDIA|OpenAI|Facebook Technologies|SafeNet|Ollama') {
-                    $context = "Aplicativo conhecido: $publisher"
-                } else {
-                    $context = "Fornecedor identificado: $publisher"
-                }
-            }
-        }
+
 
         [pscustomobject]@{
             Processo = $p.Name
@@ -412,8 +432,7 @@ function Resolve-StartupExecutable {
             try {
                 $shell = New-Object -ComObject WScript.Shell
                 $link = $shell.CreateShortcut($shortcutPath)
-                $candidate = [string]$link.TargetPath
-                if ($link.Arguments) { $candidate = ($candidate + " " + [string]$link.Arguments).Trim() }
+                $candidate = Get-ShortcutExecutablePath -TargetPath ([string]$link.TargetPath) -Arguments ([string]$link.Arguments)
             } catch { }
             finally {
                 if ($shell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
@@ -454,39 +473,25 @@ function Resolve-StartupExecutable {
 
 function Get-StartupFileAssessment {
     param([string]$Executable, [string]$EntryName, [string]$TaskPath = "")
-
     $exists = $false
     $manufacturer = "Não identificado"
     $signature = "Não verificada"
-    $context = "Origem não confirmada"
+    $context = Get-StartupLocationContext -Executable $Executable -TaskPath $TaskPath
     $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
-
-    if ($TaskPath -like "\Microsoft\Windows\*") {
-        $context = "Tarefa do Windows"
-    } elseif ($EntryName -match '(?i)ollama' -or $Executable -match '(?i)\\Ollama\\') {
-        $context = "Aplicativo conhecido: Ollama"
-    } elseif ($Executable -match '^[A-Za-z]:\\Windows\\') {
-        $context = "Executável na pasta do Windows"
-    } elseif ($Executable -match '^[A-Za-z]:\\Program Files(?: \(x86\))?\\') {
-        $context = "Aplicativo instalado"
-    }
-
     if ($Executable -and (Test-Path -LiteralPath $Executable -PathType Leaf)) {
         $exists = $true
         try {
             $file = Get-Item -LiteralPath $Executable -ErrorAction Stop
             if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
         } catch { }
-
         if (-not $script:StartupSignatureCache.ContainsKey($Executable)) {
-            # Reuse the process inventory result when this file was already checked.
             if ($script:SignatureCache.ContainsKey($Executable)) {
                 $script:StartupSignatureCache[$Executable] = [pscustomobject]@{Status=[string]$script:SignatureCache[$Executable];Publisher=""}
             } else {
                 try {
                     $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
                     $publisher = ""
-                    if ($sig.SignerCertificate) {
+                    if ($sig.Status -eq "Valid" -and $sig.SignerCertificate) {
                         $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
                     }
                     $script:StartupSignatureCache[$Executable] = [pscustomobject]@{
@@ -498,30 +503,21 @@ function Get-StartupFileAssessment {
                 }
             }
         }
-        $cached = $script:StartupSignatureCache[$Executable]
-        $signature = [string]$cached.Status
-        if ($cached.Publisher) { $manufacturer = [string]$cached.Publisher }
-        $knownPublisher = $manufacturer -match '(?i)Brave Software|Epic Games|Valve|Electronic Arts|Blizzard|GOG|Proton|Google|Microsoft|Gen Digital|AVG|Logitech|Epson|NVIDIA|Ollama'
-        if ($context -eq "Origem não confirmada" -and $signature -eq "Assinatura válida" -and $knownPublisher) {
-            $context = "Aplicativo conhecido (assinatura válida)"
+        $signature = [string]$script:StartupSignatureCache[$Executable].Status
+        if ($signature -eq "Não assinado") {
+            $context += "; arquivo sem assinatura digital"
+        } elseif ($signature -eq "Assinatura válida") {
+            $context += "; assinatura válida (origem certificada, não garantia de segurança)"
+        } else {
+            $context += "; assinatura não confirmada"
         }
     } elseif ($Executable) {
         $signature = "Arquivo não localizado"
-        if ($context -eq "Origem não confirmada") { $context = "Caminho não resolvido" }
+        $context += "; arquivo não localizado"
     } else {
         $signature = "Executável não identificado"
     }
-
-    if (-not $exists -and $context -eq "Aplicativo conhecido: Ollama") {
-        $context = "Aplicativo conhecido: Ollama (caminho não resolvido)"
-    }
-
-    return [pscustomobject]@{
-        Executável = $displayPath
-        Fabricante = $manufacturer
-        Assinatura = $signature
-        Contexto = $context
-    }
+    return [pscustomobject]@{Executável=$displayPath;Fabricante=$manufacturer;Assinatura=$signature;Contexto=$context}
 }
 
 function Format-StartupTaskTrigger {
@@ -976,10 +972,11 @@ function Get-StartupInventory {
                 if (-not $signature) { $signature = "Não consultada" }
                 if (-not $context) { $context = "Arquivo associado; origem precisa ser avaliada" }
             } else {
-                $isWindowsTask = $task.TaskPath -like "\Microsoft\Windows\*"
-                $manufacturer = if ($isWindowsTask) { "Microsoft/Windows" } else { "Não identificado" }
+                $manufacturer = "Não identificado"
                 $signature = if ($actionTypes -contains "Manipulador COM") { "Servidor COM não localizado" } else { "Não aplicável à ação" }
-                $context = if ($isWindowsTask) { "Tarefa do Windows; sem arquivo associado identificado" } else { "Ação sem arquivo associado identificado" }
+                $context = Get-StartupLocationContext -TaskPath ([string]$task.TaskPath)
+                if ($context -eq "Localização não classificada") { $context = "Ação sem arquivo associado identificado" }
+                else { $context += "; arquivo associado não identificado" }
             }
 
             $principal = [string]$task.Principal.UserId
@@ -1013,6 +1010,7 @@ function Get-ServiceInventory {
             $registryImagePath = ""
             $serviceDll = ""
             try {
+                $registryData = $null
                 $registryData = Get-ItemProperty -LiteralPath $serviceKey -ErrorAction Stop
                 $registryImagePath = [string]$registryData.ImagePath
                 $serviceDll = [string](Get-ItemProperty -LiteralPath "$serviceKey\Parameters" -Name ServiceDll -ErrorAction SilentlyContinue).ServiceDll
@@ -1102,19 +1100,10 @@ function Get-ServiceInventory {
                     } catch { }
                 }
 
-                if ($manufacturer -match '(?i)Microsoft|Windows') {
-                    $context = "Componente do Windows"
-                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton|OpenAI|GOG|Facebook Technologies|SafeNet') {
-                    $context = "Aplicativo conhecido"
-                } elseif ($targetPath -match '^[A-Za-z]:\\Windows\\') {
-                    $context = "Arquivo localizado na pasta do Windows"
-                } elseif ($signature -eq "Assinatura válida") {
-                    $context = "Arquivo assinado; fabricante não reconhecido"
-                } elseif ($signature -eq "Não assinado") {
-                    $context = "Arquivo sem assinatura digital; origem precisa ser avaliada"
-                } else {
-                    $context = "Arquivo localizado; assinatura não confirmada"
-                }
+                $context = Get-StartupLocationContext -Executable $targetPath
+                if ($signature -eq "Não assinado") { $context += "; arquivo sem assinatura digital" }
+                elseif ($signature -eq "Assinatura válida") { $context += "; assinatura válida (origem certificada, não garantia de segurança)" }
+                else { $context += "; assinatura não confirmada" }
                 if ($isSharedHost) { $context = "Serviço hospedado; DLL avaliada separadamente — $context" }
             } elseif ($targetPath) {
                 $signature = "Arquivo do serviço não localizado"
@@ -1683,7 +1672,7 @@ function Get-ProtectionSnapshot {
         "Firewall (Domínio)" = "Não disponível"
         "Firewall (Privado)" = "Não disponível"
         "Firewall (Público)" = "Não disponível"
-        "Detecções recentes" = "Não disponível"
+        "Registros no histórico" = "Não disponível"
     }
     try {
         $d = Get-MpComputerStatus -ErrorAction Stop
@@ -1693,12 +1682,13 @@ function Get-ProtectionSnapshot {
     } catch { }
     try {
         Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
-            $result["Firewall ($($_.Name))"] = if ($_.Enabled) { "Ativado" } else { "Desativado" }
+            $profileLabel = ConvertTo-FirewallProfileLabel -Name ([string]$_.Name)
+            $result["Firewall ($profileLabel)"] = if ($_.Enabled) { "Ativado" } else { "Desativado" }
         }
     } catch { }
     try {
         $threats = @(Get-MpThreatDetection -ErrorAction Stop)
-        $result["Detecções recentes"] = if ($threats.Count) { "$($threats.Count) registro(s) encontrado(s)" } else { "Nenhuma detecção registrada" }
+        $result["Registros no histórico"] = Get-DefenderHistoryLabel -Count $threats.Count
     } catch { }
     return [pscustomobject]$result
 }
