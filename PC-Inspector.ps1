@@ -1846,16 +1846,16 @@ $refreshAll.FlatStyle = "Flat"
 $refreshAll.FlatAppearance.BorderSize = 0
 [void]$headerActions.Controls.Add($refreshAll)
 
-$cancelRefresh = [System.Windows.Forms.Button]::new()
-$cancelRefresh.Text = "Cancelar coleta"
-$cancelRefresh.Size = [System.Drawing.Size]::new(104,34)
-$cancelRefresh.Margin = [System.Windows.Forms.Padding]::new(5,0,0,0)
-$cancelRefresh.BackColor = [System.Drawing.Color]::FromArgb(170,75,75)
-$cancelRefresh.ForeColor = [System.Drawing.Color]::White
-$cancelRefresh.FlatStyle = "Flat"
-$cancelRefresh.FlatAppearance.BorderSize = 0
-$cancelRefresh.Enabled = $false
-[void]$headerActions.Controls.Add($cancelRefresh)
+$script:cancelRefreshButton = [System.Windows.Forms.Button]::new()
+$script:cancelRefreshButton.Text = "Cancelar coleta"
+$script:cancelRefreshButton.Size = [System.Drawing.Size]::new(104,34)
+$script:cancelRefreshButton.Margin = [System.Windows.Forms.Padding]::new(5,0,0,0)
+$script:cancelRefreshButton.BackColor = [System.Drawing.Color]::FromArgb(170,75,75)
+$script:cancelRefreshButton.ForeColor = [System.Drawing.Color]::White
+$script:cancelRefreshButton.FlatStyle = "Flat"
+$script:cancelRefreshButton.FlatAppearance.BorderSize = 0
+$script:cancelRefreshButton.Enabled = $false
+[void]$headerActions.Controls.Add($script:cancelRefreshButton)
 
 $copyTab = [System.Windows.Forms.Button]::new()
 $adminButton = [System.Windows.Forms.Button]::new()
@@ -2171,7 +2171,7 @@ function Refresh-All {
     $refreshAll.Enabled = $false
     $adminButton.Enabled = $false
     $copyTab.Enabled = $false
-    $cancelRefresh.Enabled = $true
+    $script:cancelRefreshButton.Enabled = $true
     try {
         $stages = @(
             [pscustomobject]@{ Name="Rede"; Grid=$gridNetwork; Collector={ Get-NetworkInventory } }
@@ -2213,13 +2213,13 @@ function Refresh-All {
         $refreshAll.Enabled = $true
         $adminButton.Enabled = $true
         $copyTab.Enabled = $true
-        $cancelRefresh.Enabled = $false
+        $script:cancelRefreshButton.Enabled = $false
         $script:IsRefreshing = $false
         $script:CancelRefresh = $false
     }
 }
 
-$cancelRefresh.Add_Click({
+$script:cancelRefreshButton.Add_Click({
     if ($script:IsRefreshing) {
         $script:CancelRefresh = $true
         $statusLabel.Text = "Cancelamento solicitado. A coleta será interrompida no próximo ponto seguro..."
