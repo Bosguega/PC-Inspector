@@ -66,7 +66,8 @@ $functionsToLoad = @(
     "Get-NetworkAddressScope",
     "Mask-NetworkEndpoint",
     "ConvertFrom-PnpDeviceState",
-    "Get-FileCacheKey"
+    "Get-FileCacheKey",
+    "Get-AuthenticodeSignerName"
 )
 
 foreach ($functionName in $functionsToLoad) {
@@ -334,6 +335,69 @@ Invoke-Test "Caches de assinatura usam caminho e metadados do arquivo" {
     }
     if ($source -notmatch 'Get-FileCacheKey\s+-Path\s+\$driverPath') {
         throw "Cache de assinatura de drivers não usa metadados."
+    }
+}
+Invoke-Test "Signatário Authenticode é extraído separadamente do fabricante" {
+    $certificate = [pscustomobject]@{}
+    Add-Member -InputObject $certificate -MemberType ScriptMethod -Name GetNameInfo -Value {
+        param($nameType, $forIssuer)
+        return "Mock Signer"
+    }
+    $signature = [pscustomobject]@{Status="Valid";SignerCertificate=$certificate}
+    Assert-Equal "Valid signature signer" "Mock Signer" (Get-AuthenticodeSignerName -Signature $signature)
+}
+Invoke-Test "Assinatura inválida não fornece signatário confirmado" {
+    $certificate = [pscustomobject]@{}
+    Add-Member -InputObject $certificate -MemberType ScriptMethod -Name GetNameInfo -Value {
+        param($nameType, $forIssuer)
+        return "Mock Signer"
+    }
+    $signature = [pscustomobject]@{Status="NotSigned";SignerCertificate=$certificate}
+    Assert-Equal "Unsigned file signer" "" (Get-AuthenticodeSignerName -Signature $signature)
+}
+Invoke-Test "Avaliação de inicialização expõe fabricante e signatário em campos distintos" {
+    $startup = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq "Get-StartupFileAssessment"
+    }, $true)
+    if ($null -eq $startup) { throw "Get-StartupFileAssessment não encontrada." }
+    $body = $startup.Extent.Text
+    if ($body -notmatch 'Fabricante=\$manufacturer;Signatário=\$signer' -or
+        $body -notmatch '\$signer\s*=\s*Get-ExecutablePublisher\s+-Path\s+\$Executable') {
+        throw "Fabricante e signatário não são expostos separadamente na avaliação de inicialização."
+    }
+}
+Invoke-Test "Serviços não usam certificado como substituto do fabricante declarado" {
+    $service = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq "Get-ServiceInventory"
+    }, $true)
+    if ($null -eq $service) { throw "Get-ServiceInventory não encontrada." }
+    $body = $service.Extent.Text
+    if ($body -match '\$manufacturer\s*=\s*\$certificateName' -or
+        $body -match '\$manufacturer\s*=\s*Get-ExecutablePublisher') {
+        throw "O signatário ainda é usado como fabricante."
+    }
+    if ($body -notmatch '\$signer\s*=\s*Get-ExecutablePublisher\s+-Path\s+\$targetPath' -or
+        $body -notmatch 'Signatário\s*=\s*\$signer') {
+        throw "O signatário do arquivo avaliado não é exposto separadamente."
+    }
+}
+Invoke-Test "Tarefas agendadas agregam signatários sem misturar fabricante" {
+    $startupInventory = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq "Get-StartupInventory"
+    }, $true)
+    if ($null -eq $startupInventory) { throw "Get-StartupInventory não encontrada." }
+    $body = $startupInventory.Extent.Text
+    if ($body -notmatch '\$signer\s*=\s*\(\(\$assessments\s*\|\s*ForEach-Object\s*\{\s*\$_\.Signatário') {
+        throw "Signatários das ações não são agregados nas tarefas."
+    }
+    if ($body -notmatch 'Signatário\s*=\s*\$signer') {
+        throw "A coluna Signatário não é preenchida nas tarefas."
     }
 }
 Invoke-Test "Estado PnP código zero indica funcionamento correto" {
