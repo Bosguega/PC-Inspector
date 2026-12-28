@@ -88,7 +88,7 @@ function Update-RefreshHeartbeat {
     param([string]$Stage, [int]$Every = 10)
     $script:RefreshItemCount++
     if ($script:RefreshItemCount -ge $Every -and ($script:RefreshItemCount % $Every) -eq 0) {
-        $statusLabel.Text = "$($script:RefreshStageLabel) — $($script:RefreshItemCount) item(ns) processado(s)."
+        $statusLabel.Text = "$($script:RefreshStageLabel) — $($script:RefreshItemCount) operação(ões) processada(s)."
         [System.Windows.Forms.Application]::DoEvents()
     }
     return (-not $script:CancelRefresh)
@@ -2203,7 +2203,8 @@ function Refresh-All {
         if ($script:CancelRefresh) {
             $statusLabel.Text = "Coleta cancelada. Etapas concluídas foram preservadas; a etapa interrompida manteve os dados anteriores."
         } elseif ($script:RefreshFailures.Count -gt 0) {
-            $statusLabel.Text = "Coleta finalizada com $($script:RefreshFailures.Count) etapa(s) com falha. Consulte o status e tente novamente."
+            $failedStages = @($script:RefreshFailures | ForEach-Object { ($_ -split \":\", 2)[0] }) -join \", \"
+            $statusLabel.Text = "Coleta finalizada com falha(s) em: $failedStages. Consulte novamente ou tente outra coleta."
         } else {
             $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Todas as etapas concluídas."
         }
