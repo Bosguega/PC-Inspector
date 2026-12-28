@@ -64,7 +64,8 @@ $functionsToLoad = @(
     "Test-SafeFilePath",
     "Get-ProcessContext",
     "Get-NetworkAddressScope",
-    "Mask-NetworkEndpoint"
+    "Mask-NetworkEndpoint",
+    "ConvertFrom-PnpDeviceState"
 )
 
 foreach ($functionName in $functionsToLoad) {
@@ -279,6 +280,34 @@ Invoke-Test "Texto que não é endpoint permanece inalterado" {
     Assert-Equal "Non-endpoint text" "conexão local" (Mask-NetworkEndpoint "conexão local")
 }
 
+Invoke-Test "Estado PnP código zero indica funcionamento correto" {
+    Assert-Equal "PnP code zero" "Funcionando corretamente" (ConvertFrom-PnpDeviceState 0)
+}
+Invoke-Test "Estado PnP código não zero preserva o código sem inferir ameaça" {
+    Assert-Equal "PnP nonzero" "Problema informado pelo Windows (código 10)" (ConvertFrom-PnpDeviceState 10)
+}
+Invoke-Test "Estado PnP ausente não é tratado como erro" {
+    Assert-Equal "PnP null" "Não informado pelo Windows" (ConvertFrom-PnpDeviceState $null)
+}
+Invoke-Test "Estado PnP não numérico permanece não interpretado" {
+    Assert-Equal "PnP invalid" "Não interpretado pelo Windows" (ConvertFrom-PnpDeviceState "indisponível")
+}
+Invoke-Test "Inventário PnP usa estado da entidade e não estado de execução de driver" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-DriverInventory"
+    }, $true)
+    if ($null -eq $node) { throw "Get-DriverInventory não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch 'ConvertFrom-PnpDeviceState\s+-ConfigManagerErrorCode\s+\$pnpEntity\.ConfigManagerErrorCode' -or
+        $body -notmatch 'Estado\s*=\s*\$deviceState') {
+        throw "O estado PnP não deriva do código de configuração da entidade."
+    }
+    if ($body -match 'Estado\s*=\s*"Não consultado nesta classe"') {
+        throw "O estado PnP ainda usa o rótulo fixo de não consultado."
+    }
+}
 Invoke-Test "Refresh-All executa etapas isoladas e preserva falhas por etapa" {
     $node = $ast.Find({
         param($candidate)
