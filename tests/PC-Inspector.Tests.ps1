@@ -279,6 +279,30 @@ Invoke-Test "Texto que não é endpoint permanece inalterado" {
     Assert-Equal "Non-endpoint text" "conexão local" (Mask-NetworkEndpoint "conexão local")
 }
 
+Invoke-Test "Refresh-All executa etapas isoladas e preserva falhas por etapa" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Refresh-All"
+    }, $true)
+    if ($null -eq $node) { throw "Refresh-All não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch "Invoke-RefreshStage" -or $body -notmatch "RefreshFailures") {
+        throw "Refresh-All não usa o executor isolado de etapas."
+    }
+}
+Invoke-Test "Progresso da coleta permite processar eventos e sinalizar cancelamento" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Update-RefreshHeartbeat"
+    }, $true)
+    if ($null -eq $node) { throw "Update-RefreshHeartbeat não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch "Application\]::DoEvents" -or $body -notmatch "CancelRefresh") {
+        throw "O marcador de progresso não bombeia eventos ou não verifica cancelamento."
+    }
+}
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
