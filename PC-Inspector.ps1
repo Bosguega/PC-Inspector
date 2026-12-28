@@ -1193,6 +1193,26 @@ function Get-ServiceInventory {
     }
     return $rows
 }
+function ConvertFrom-PnpDeviceState {
+    param($ConfigManagerErrorCode)
+
+    if ($null -eq $ConfigManagerErrorCode -or [string]::IsNullOrWhiteSpace([string]$ConfigManagerErrorCode)) {
+        return "Não informado pelo Windows"
+    }
+
+    try {
+        $code = [int]$ConfigManagerErrorCode
+    } catch {
+        return "Não interpretado pelo Windows"
+    }
+
+    if ($code -eq 0) {
+        return "Funcionando corretamente"
+    }
+
+    return "Problema informado pelo Windows (código $code)"
+}
+
 function Get-DriverInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
 
@@ -1510,6 +1530,11 @@ function Get-DriverInventory {
             if ($driver.DriverDate) { $details.Add("Data do driver: $($driver.DriverDate)") }
             if ($packageDetails) { $details.Add($packageDetails) }
             if (-not $dismAvailable) { $details.Add("DISM: $dismStatus") }
+            $deviceState = if ($pnpEntity) {
+                ConvertFrom-PnpDeviceState -ConfigManagerErrorCode $pnpEntity.ConfigManagerErrorCode
+            } else {
+                "Não informado pelo Windows"
+            }
             if ($pnpEntity -and $null -ne $pnpEntity.ConfigManagerErrorCode) {
                 $details.Add("Código de configuração: $($pnpEntity.ConfigManagerErrorCode)")
             }
@@ -1559,7 +1584,7 @@ function Get-DriverInventory {
                 Categoria = "Dispositivo (PnP)"
                 Nome = $friendlyName
                 Dispositivo = $deviceName
-                Estado = "Não consultado nesta classe"
+                Estado = $deviceState
                 Inicialização = ""
                 Fabricante = $manufacturerName
                 Fornecedor = $providerName
