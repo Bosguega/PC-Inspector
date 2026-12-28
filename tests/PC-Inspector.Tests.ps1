@@ -57,6 +57,10 @@ if ($parseErrors.Count -gt 0) {
 # Import only the functions under test. The WinForms interface and all
 # Windows inventory queries remain unloaded and are never executed.
 $functionsToLoad = @(
+    "ConvertTo-FirewallProfileLabel",
+    "Get-DefenderHistoryLabel",
+    "Get-StartupLocationContext",
+    "Get-ShortcutExecutablePath",
     "Test-SafeFilePath",
     "Get-ProcessContext",
     "Get-NetworkAddressScope",
@@ -123,6 +127,42 @@ Invoke-Test "Falha na consulta de existência retorna falso" {
     } finally {
         $script:MockPathError = $false
     }
+}
+
+
+# Fase 1: helpers de confiabilidade e classificação factual
+Invoke-Test "Firewall Domain é normalizado para Domínio" {
+    Assert-Equal "Firewall Domain" "Domínio" (ConvertTo-FirewallProfileLabel "Domain")
+}
+Invoke-Test "Firewall Private é normalizado para Privado" {
+    Assert-Equal "Firewall Private" "Privado" (ConvertTo-FirewallProfileLabel "Private")
+}
+Invoke-Test "Firewall Public é normalizado para Público" {
+    Assert-Equal "Firewall Public" "Público" (ConvertTo-FirewallProfileLabel "Public")
+}
+Invoke-Test "Nome de perfil desconhecido é preservado" {
+    Assert-Equal "Unknown firewall profile" "Work" (ConvertTo-FirewallProfileLabel "Work")
+}
+Invoke-Test "Histórico Defender descreve registros sem alegar recência" {
+    Assert-Equal "Defender history" "3 registro(s) no histórico" (Get-DefenderHistoryLabel 3)
+}
+Invoke-Test "Histórico Defender vazio é descrito corretamente" {
+    Assert-Equal "Empty Defender history" "Nenhum registro no histórico" (Get-DefenderHistoryLabel 0)
+}
+Invoke-Test "Atalho separa caminho do executável dos argumentos" {
+    Assert-Equal "Shortcut target" "C:\Program Files\App\app.exe" (Get-ShortcutExecutablePath -TargetPath "C:\Program Files\App\app.exe" -Arguments "--profile teste")
+}
+Invoke-Test "Tarefa Microsoft/Windows é descrita pela localização, não como identidade" {
+    Assert-Equal "Task location" "Localização: pasta de tarefas Microsoft/Windows" (Get-StartupLocationContext -TaskPath "\Microsoft\Windows\Update\")
+}
+Invoke-Test "Pasta Windows é informação de localização" {
+    Assert-Equal "Windows location" "Localização: pasta do Windows" (Get-StartupLocationContext -Executable "C:\Windows\System32\app.exe")
+}
+Invoke-Test "Program Files é informação de localização" {
+    Assert-Equal "Program Files location" "Localização: Program Files" (Get-StartupLocationContext -Executable "C:\Program Files\Vendor\app.exe")
+}
+Invoke-Test "Fornecedor desconhecido não recebe classificação de confiança por caminho" {
+    Assert-Equal "Unknown location" "Localização não classificada" (Get-StartupLocationContext -Executable "D:\Temp\app.exe")
 }
 
 # Get-ProcessContext
