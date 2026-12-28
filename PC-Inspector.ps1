@@ -84,8 +84,19 @@ function Get-ShortcutExecutablePath {
     return [string]$TargetPath
 }
 
+function Update-RefreshHeartbeat {
+    param([string]$Stage, [int]$Every = 10)
+    $script:RefreshItemCount++
+    if ($script:RefreshItemCount -ge $Every -and ($script:RefreshItemCount % $Every) -eq 0) {
+        $statusLabel.Text = "Coletando $Stage... $($script:RefreshItemCount) item(ns) processado(s)."
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    return (-not $script:CancelRefresh)
+}
+
 function Get-ProcessInventory {
     $items = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+        if (-not (Update-RefreshHeartbeat -Stage "Processos")) { return }
         $p = $_
         $path = [string]$p.ExecutablePath
 
@@ -247,6 +258,7 @@ function Get-NetworkInventory {
     $processInfo = @{}
     try {
         Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $processInfo[[int]$_.ProcessId] = [pscustomobject]@{Name=[string]$_.Name;Path=[string]$_.ExecutablePath}
         }
     } catch {
@@ -258,6 +270,7 @@ function Get-NetworkInventory {
     $serviceInfo = @{}
     try {
         Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object {$_.ProcessId -gt 0} | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $id = [int]$_.ProcessId
             if (-not $serviceInfo.ContainsKey($id)) {$serviceInfo[$id] = [System.Collections.Generic.List[string]]::new()}
             $serviceInfo[$id].Add([string]$_.Name)
@@ -268,6 +281,7 @@ function Get-NetworkInventory {
 
     try {
         Get-NetTCPConnection -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $c = $_
             $id = [int]$c.OwningProcess
             $p = $processInfo[$id]
@@ -325,6 +339,7 @@ function Get-NetworkInventory {
 
     try {
         Get-NetUDPEndpoint -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $e = $_
             $id = [int]$e.OwningProcess
             $p = $processInfo[$id]
@@ -383,12 +398,14 @@ function Get-UserInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
         Get-LocalUser -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Usuários")) { return }
             $rows.Add([pscustomobject]@{ Conta=$_.Name; Ativa=$_.Enabled; "Último acesso"=$_.LastLogon; Descrição=$_.Description; Grupo="—" })
         }
         try {
             # Resolve the built-in Administrators group by SID, independent of Windows display language.
             $adminGroup = Get-LocalGroup -SID "S-1-5-32-544" -ErrorAction Stop
             Get-LocalGroupMember -Group $adminGroup.Name -ErrorAction Stop | ForEach-Object {
+                if (-not (Update-RefreshHeartbeat -Stage "Usuários")) { return }
                 $name = $_.Name
                 $account = ($name -split '\\')[-1]
                 $match = $rows | Where-Object { $_.Conta -eq $account }
@@ -866,6 +883,7 @@ function Get-StartupInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
         Get-CimInstance Win32_StartupCommand -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Inicialização")) { return }
             $entry = $_
             $command = [string]$entry.Command
             $executable = Resolve-StartupExecutable -Command $command
@@ -892,6 +910,7 @@ function Get-StartupInventory {
 
     try {
         Get-ScheduledTask -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Inicialização")) { return }
             $task = $_
             $state = [string]$task.State
             $stateLabel = switch ($state) {
@@ -1006,6 +1025,7 @@ function Get-ServiceInventory {
     try {
         $services = @(Get-CimInstance Win32_Service -ErrorAction Stop)
         foreach ($service in $services) {
+            if (-not (Update-RefreshHeartbeat -Stage "Serviços")) { break }
             $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$($service.Name)"
             $registryImagePath = ""
             $serviceDll = ""
@@ -1177,6 +1197,7 @@ function Get-DriverInventory {
     try {
         $systemDrivers = @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop)
         foreach ($driver in $systemDrivers) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $rawPath = [Environment]::ExpandEnvironmentVariables([string]$driver.PathName).Trim()
             if ($rawPath -match '^"([^"]+)"') {
                 $driverPath = $Matches[1]
@@ -1283,6 +1304,7 @@ function Get-DriverInventory {
     try {
         $installedPackages = @(Get-WindowsDriver -Online -All -ErrorAction Stop)
         foreach ($package in $installedPackages) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $packageInf = [string]$package.Driver
             if ($packageInf) { $packageMap[$packageInf] = $package }
             # Also index the original INF filename so printer-driver metadata
@@ -1318,6 +1340,7 @@ function Get-DriverInventory {
         try {
             $printerQueues = @(Get-Printer -ErrorAction Stop)
             foreach ($queue in $printerQueues) {
+                if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
                 $queueName = [string]$queue.Name
                 if ($queueName) { $printerQueueNameMap[$queueName] = $true }
             }
@@ -1331,6 +1354,7 @@ function Get-DriverInventory {
     $pnpEntityMap = @{}
     try {
         foreach ($entity in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $entityId = [string]$entity.PNPDeviceID
             if ($entityId) { $pnpEntityMap[$entityId] = $entity }
         }
@@ -1343,6 +1367,7 @@ function Get-DriverInventory {
             if ($knownDriver.DeviceID) { $pnpDriverMap[[string]$knownDriver.DeviceID] = $knownDriver }
         }
         foreach ($driver in $pnpDrivers) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $deviceId = [string]$driver.DeviceID
             # Older Windows WMI records may expose a printer queue name as a
             # fake DeviceID. The matching PrintManagement queue is represented
@@ -1360,6 +1385,7 @@ function Get-DriverInventory {
             if ($deviceId -and $pnpPropertyCommand) {
                 $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath","DEVPKEY_Device_Parent","DEVPKEY_Device_ContainerId","DEVPKEY_Device_Class","DEVPKEY_Device_Service")
                 foreach ($propertyName in $propertyNames) {
+                    if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
                     try {
                         foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyName -ErrorAction Stop)) {
                             if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
@@ -1793,7 +1819,7 @@ $header.Controls.Add($subheading)
 
 $headerActions = [System.Windows.Forms.FlowLayoutPanel]::new()
 $headerActions.Dock = "Right"
-$headerActions.Width = 410
+$headerActions.Width = 535
 $headerActions.Height = 82
 $headerActions.FlowDirection = "RightToLeft"
 $headerActions.WrapContents = $false
@@ -1809,6 +1835,17 @@ $refreshAll.ForeColor = [System.Drawing.Color]::White
 $refreshAll.FlatStyle = "Flat"
 $refreshAll.FlatAppearance.BorderSize = 0
 [void]$headerActions.Controls.Add($refreshAll)
+
+$cancelRefresh = [System.Windows.Forms.Button]::new()
+$cancelRefresh.Text = "Cancelar coleta"
+$cancelRefresh.Size = [System.Drawing.Size]::new(104,34)
+$cancelRefresh.Margin = [System.Windows.Forms.Padding]::new(5,0,0,0)
+$cancelRefresh.BackColor = [System.Drawing.Color]::FromArgb(170,75,75)
+$cancelRefresh.ForeColor = [System.Drawing.Color]::White
+$cancelRefresh.FlatStyle = "Flat"
+$cancelRefresh.FlatAppearance.BorderSize = 0
+$cancelRefresh.Enabled = $false
+[void]$headerActions.Controls.Add($cancelRefresh)
 
 $copyTab = [System.Windows.Forms.Button]::new()
 $adminButton = [System.Windows.Forms.Button]::new()
@@ -2090,30 +2127,91 @@ function Copy-CurrentTab {
     }
 }
 
-function Refresh-All {
-    $form.UseWaitCursor = $true
-    $statusLabel.Text = "Coletando informações..."
+function Invoke-RefreshStage {
+    param([string]$Name, [int]$Index, [int]$Total, $Grid, [scriptblock]$Collector)
+
+    $statusLabel.Text = "Etapa $Index/$Total — Coletando $Name..."
     [System.Windows.Forms.Application]::DoEvents()
+    if ($script:CancelRefresh) { return $false }
+
     try {
-        Set-GridData $gridNetwork (Get-NetworkInventory)
-        Set-GridData $gridProcesses (Get-ProcessInventory)
-        Set-GridData $gridUsers (Get-UserInventory)
-        Set-GridData $gridStartup (Get-StartupInventory)
-        Set-GridData $gridServices (Get-ServiceInventory)
-        Set-GridData $gridDrivers (Get-DriverInventory)
-        $protection = Get-ProtectionSnapshot
-        Set-GridData $gridProtection @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
-        Update-Overview
-        $script:LastRefresh = Get-Date
-        $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Algumas consultas podem exigir administrador."
+        $data = @(& $Collector)
+        if ($script:CancelRefresh) { return $false }
+        Set-GridData $Grid $data
+        $statusLabel.Text = "Etapa $Index/$Total concluída — $($Name): $($data.Count) registro(s)."
+        [System.Windows.Forms.Application]::DoEvents()
+        return $true
     } catch {
-        $statusLabel.Text = "A coleta encontrou um erro: $($_.Exception.Message)"
-        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro na coleta","OK","Warning") | Out-Null
-    } finally {
-        $form.UseWaitCursor = $false
+        $script:RefreshFailures.Add("$($Name): $($_.Exception.Message)")
+        $statusLabel.Text = "Falha na etapa $Name. Mantendo os dados anteriores e continuando..."
+        [System.Windows.Forms.Application]::DoEvents()
+        return $true
     }
 }
 
+function Refresh-All {
+    if ($script:IsRefreshing) { return }
+    $script:IsRefreshing = $true
+    $script:CancelRefresh = $false
+    $script:RefreshItemCount = 0
+    $script:RefreshFailures = [System.Collections.Generic.List[string]]::new()
+    $form.UseWaitCursor = $true
+    $refreshAll.Enabled = $false
+    $adminButton.Enabled = $false
+    $copyTab.Enabled = $false
+    $cancelRefresh.Enabled = $true
+    try {
+        $stages = @(
+            [pscustomobject]@{ Name="Rede"; Grid=$gridNetwork; Collector={ Get-NetworkInventory } }
+            [pscustomobject]@{ Name="Processos"; Grid=$gridProcesses; Collector={ Get-ProcessInventory } }
+            [pscustomobject]@{ Name="Usuários"; Grid=$gridUsers; Collector={ Get-UserInventory } }
+            [pscustomobject]@{ Name="Inicialização"; Grid=$gridStartup; Collector={ Get-StartupInventory } }
+            [pscustomobject]@{ Name="Serviços"; Grid=$gridServices; Collector={ Get-ServiceInventory } }
+            [pscustomobject]@{ Name="Drivers"; Grid=$gridDrivers; Collector={ Get-DriverInventory } }
+            [pscustomobject]@{ Name="Proteção"; Grid=$gridProtection; Collector={
+                $protection = Get-ProtectionSnapshot
+                @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
+            } }
+        )
+
+        for ($i = 0; $i -lt $stages.Count; $i++) {
+            if ($script:CancelRefresh) { break }
+            $stage = $stages[$i]
+            $completed = Invoke-RefreshStage -Name $stage.Name -Index ($i + 1) -Total $stages.Count -Grid $stage.Grid -Collector $stage.Collector
+            if (-not $completed) { break }
+        }
+
+        if (-not $script:CancelRefresh) {
+            $statusLabel.Text = "Etapa final — Atualizando visão geral..."
+            [System.Windows.Forms.Application]::DoEvents()
+            try { Update-Overview } catch { $script:RefreshFailures.Add("Visão geral: $($_.Exception.Message)") }
+            $script:LastRefresh = Get-Date
+        }
+
+        if ($script:CancelRefresh) {
+            $statusLabel.Text = "Coleta cancelada. Etapas concluídas foram preservadas; a etapa interrompida manteve os dados anteriores."
+        } elseif ($script:RefreshFailures.Count -gt 0) {
+            $statusLabel.Text = "Coleta finalizada com $($script:RefreshFailures.Count) etapa(s) com falha. Consulte o status e tente novamente."
+        } else {
+            $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Todas as etapas concluídas."
+        }
+    } finally {
+        $form.UseWaitCursor = $false
+        $refreshAll.Enabled = $true
+        $adminButton.Enabled = $true
+        $copyTab.Enabled = $true
+        $cancelRefresh.Enabled = $false
+        $script:IsRefreshing = $false
+        $script:CancelRefresh = $false
+    }
+}
+
+$cancelRefresh.Add_Click({
+    if ($script:IsRefreshing) {
+        $script:CancelRefresh = $true
+        $statusLabel.Text = "Cancelamento solicitado. A coleta será interrompida no próximo ponto seguro..."
+    }
+})
 $copyTab.Add_Click({
     if ($tabs.SelectedTab -eq $tabNetwork) {
         $script:NetworkCopyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
