@@ -302,11 +302,18 @@ Invoke-Test "Chave de cache muda quando tamanho do arquivo muda" {
         Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
     }
 }
-Invoke-Test "Arquivo sem metadados confiáveis não reutiliza chave de cache" {
-    $missingPath = Join-Path $env:TEMP ([guid]::NewGuid().ToString("N") + ".missing")
-    $first = Get-FileCacheKey -Path $missingPath
-    $second = Get-FileCacheKey -Path $missingPath
-    if ($first -ceq $second) { throw "O mesmo arquivo sem metadados recebeu chave reutilizável." }
+Invoke-Test "Caminho inexistente mantém chave estável até o arquivo aparecer" {
+    $tempFile = Join-Path $env:TEMP ([guid]::NewGuid().ToString("N") + ".missing")
+    try {
+        $missingKey1 = Get-FileCacheKey -Path $tempFile
+        $missingKey2 = Get-FileCacheKey -Path $tempFile
+        Assert-Equal "Missing path stable key" $missingKey1 $missingKey2
+        [System.IO.File]::WriteAllText($tempFile, "created")
+        $existingKey = Get-FileCacheKey -Path $tempFile
+        if ($missingKey1 -ceq $existingKey) { throw "A chave não mudou quando o arquivo passou a existir." }
+    } finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
 }
 Invoke-Test "Chave de cache muda quando data de modificação muda" {
     $tempFile = [System.IO.Path]::GetTempFileName()
