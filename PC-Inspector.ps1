@@ -88,7 +88,7 @@ function Update-RefreshHeartbeat {
     param([string]$Stage, [int]$Every = 10)
     $script:RefreshItemCount++
     if ($script:RefreshItemCount -ge $Every -and ($script:RefreshItemCount % $Every) -eq 0) {
-        $statusLabel.Text = "Coletando $Stage... $($script:RefreshItemCount) item(ns) processado(s)."
+        $statusLabel.Text = "$($script:RefreshStageLabel) — $($script:RefreshItemCount) item(ns) processado(s)."
         [System.Windows.Forms.Application]::DoEvents()
     }
     return (-not $script:CancelRefresh)
@@ -337,6 +337,7 @@ function Get-NetworkInventory {
         $rows.Add([pscustomobject]@{Protocolo="TCP";Estado="Consulta indisponível";"Endereço local"="";"Endereço remoto"="";"Tipo de endereço"="";Processo="";PID="";Serviço="";Assinatura="";Contexto=$_.Exception.Message;Executável=""})
     }
 
+    if ($script:CancelRefresh) { return $rows }
     try {
         Get-NetUDPEndpoint -ErrorAction Stop | ForEach-Object {
             if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
@@ -401,6 +402,7 @@ function Get-UserInventory {
             if (-not (Update-RefreshHeartbeat -Stage "Usuários")) { return }
             $rows.Add([pscustomobject]@{ Conta=$_.Name; Ativa=$_.Enabled; "Último acesso"=$_.LastLogon; Descrição=$_.Description; Grupo="—" })
         }
+        if ($script:CancelRefresh) { return $rows }
         try {
             # Resolve the built-in Administrators group by SID, independent of Windows display language.
             $adminGroup = Get-LocalGroup -SID "S-1-5-32-544" -ErrorAction Stop
@@ -908,6 +910,7 @@ function Get-StartupInventory {
         $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
     }
 
+    if ($script:CancelRefresh) { return $rows }
     try {
         Get-ScheduledTask -ErrorAction Stop | ForEach-Object {
             if (-not (Update-RefreshHeartbeat -Stage "Inicialização")) { return }
@@ -1293,6 +1296,8 @@ function Get-DriverInventory {
         })
     }
 
+    if ($script:CancelRefresh) { return $rows }
+
     # PnP's IsSigned value is metadata, not a direct Authenticode check of the .sys file.
     # DISM provides the installed package's signing classification. Query once and cache catalog checks.
     $packageMap = @{}
@@ -1327,6 +1332,8 @@ function Get-DriverInventory {
         }
     }
 
+    if ($script:CancelRefresh) { return $rows }
+
     # Query print queues once. Their names are used only to suppress legacy
     # Win32_PnPSignedDriver pseudo-rows that duplicate logical print queues.
     # If PrintManagement is unavailable, the original PnP inventory is preserved.
@@ -1350,6 +1357,8 @@ function Get-DriverInventory {
         }
     }
 
+    if ($script:CancelRefresh) { return $rows }
+
     # Build a single lookup of PnP entities as a second metadata source.
     $pnpEntityMap = @{}
     try {
@@ -1360,6 +1369,7 @@ function Get-DriverInventory {
         }
     } catch { }
 
+    if ($script:CancelRefresh) { return $rows }
     try {
         $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
         $pnpDriverMap = @{}
@@ -2130,7 +2140,9 @@ function Copy-CurrentTab {
 function Invoke-RefreshStage {
     param([string]$Name, [int]$Index, [int]$Total, $Grid, [scriptblock]$Collector)
 
-    $statusLabel.Text = "Etapa $Index/$Total — Coletando $Name..."
+    $script:RefreshStageLabel = "Etapa $Index/$Total — $Name"
+    $script:RefreshItemCount = 0
+    $statusLabel.Text = "$($script:RefreshStageLabel): iniciando..."
     [System.Windows.Forms.Application]::DoEvents()
     if ($script:CancelRefresh) { return $false }
 
