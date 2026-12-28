@@ -47,7 +47,14 @@ function Get-FileCacheKey {
         $fullPath = [System.IO.Path]::GetFullPath([string]$file.FullName).ToUpperInvariant()
         return ("{0}|{1}|{2}" -f $fullPath, [long]$file.Length, [long]$file.LastWriteTimeUtc.Ticks)
     } catch {
-        # Without reliable file metadata, do not reuse a potentially stale cache entry.
+        # A confirmed missing path gets a stable key; if the file appears later,
+        # its real metadata produces a different key. Other metadata failures are never reused.
+        if ($_.CategoryInfo.Category -eq [System.Management.Automation.ErrorCategory]::ObjectNotFound) {
+            try {
+                $missingPath = [System.IO.Path]::GetFullPath($Path).ToUpperInvariant()
+                return ("missing:{0}" -f $missingPath)
+            } catch { }
+        }
         return ("uncached:" + [guid]::NewGuid().ToString("N"))
     }
 }
