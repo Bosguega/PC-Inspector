@@ -525,8 +525,8 @@ function Get-StartupFileAssessment {
             if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
         } catch { }
         if (-not $script:StartupSignatureCache.ContainsKey((Get-FileCacheKey -Path $Executable))) {
-            if ($script:SignatureCache.ContainsKey($Executable)) {
-                $script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)] = [pscustomobject]@{Status=[string]$script:SignatureCache[$Executable];Publisher=""}
+            if ($script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $Executable))) {
+                $script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)] = [pscustomobject]@{Status=[string]$script:SignatureCache[(Get-FileCacheKey -Path $Executable)];Publisher=""}
             } else {
                 try {
                     $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
