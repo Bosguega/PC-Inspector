@@ -303,13 +303,26 @@ Invoke-Test "Chave de cache muda quando tamanho do arquivo muda" {
     }
 }
 Invoke-Test "Arquivo sem metadados confiáveis não reutiliza chave de cache" {
-    $first = Get-FileCacheKey -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString("N") + ".missing"))
-    $second = Get-FileCacheKey -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString("N") + ".missing"))
-    if ($first -ceq $second) { throw "Arquivos sem metadados receberam chave reutilizável." }
+    $missingPath = Join-Path $env:TEMP ([guid]::NewGuid().ToString("N") + ".missing")
+    $first = Get-FileCacheKey -Path $missingPath
+    $second = Get-FileCacheKey -Path $missingPath
+    if ($first -ceq $second) { throw "O mesmo arquivo sem metadados recebeu chave reutilizável." }
+}
+Invoke-Test "Chave de cache muda quando data de modificação muda" {
+    $tempFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $first = Get-FileCacheKey -Path $tempFile
+        $file = Get-Item -LiteralPath $tempFile
+        $file.LastWriteTimeUtc = $file.LastWriteTimeUtc.AddMinutes(-5)
+        $second = Get-FileCacheKey -Path $tempFile
+        if ($first -ceq $second) { throw "A chave não mudou após alteração da data de modificação." }
+    } finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
 }
 Invoke-Test "Caches de assinatura usam caminho e metadados do arquivo" {
     $source = Get-Content -LiteralPath $sourcePath -Raw
-    if ($source -match '\$script:(?:SignatureCache|StartupSignatureCache|PublisherCache)\[(?:\$path|\$Executable|\$executable|\$targetPath|\$driverPath|\$Path)\]') {
+    if ($source -match '\$script:(?:SignatureCache|StartupSignatureCache|PublisherCache)(?:\.ContainsKey\(|\[)(?:\$path|\$Executable|\$executable|\$targetPath|\$driverPath|\$Path)') {
         throw "Foi encontrado acesso ao cache usando somente o caminho."
     }
     if ($source -notmatch 'Get-FileCacheKey\s+-Path\s+\$driverPath') {
