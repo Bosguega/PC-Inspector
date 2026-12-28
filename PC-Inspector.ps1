@@ -59,23 +59,35 @@ function Get-FileCacheKey {
     }
 }
 
+function Get-AuthenticodeSignerName {
+    param($Signature)
+
+    if (-not $Signature -or $Signature.Status -ne "Valid" -or -not $Signature.SignerCertificate) {
+        return ""
+    }
+
+    try {
+        return [string]$Signature.SignerCertificate.GetNameInfo(
+            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
+            $false
+        )
+    } catch {
+        return ""
+    }
+}
+
 function Get-ExecutablePublisher {
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
     if ($script:PublisherCache.ContainsKey((Get-FileCacheKey -Path $Path))) { return [string]$script:PublisherCache[(Get-FileCacheKey -Path $Path)] }
 
-    $publisher = ""
+    $signer = ""
     try {
         $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
-        if ($signature.Status -eq "Valid" -and $signature.SignerCertificate) {
-            $publisher = [string]$signature.SignerCertificate.GetNameInfo(
-                [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
-                $false
-            )
-        }
+        $signer = Get-AuthenticodeSignerName -Signature $signature
     } catch { }
-    $script:PublisherCache[(Get-FileCacheKey -Path $Path)] = $publisher
-    return $publisher
+    $script:PublisherCache[(Get-FileCacheKey -Path $Path)] = $signer
+    return $signer
 }
 
 function Get-SafeValue {
@@ -522,6 +534,7 @@ function Get-StartupFileAssessment {
     param([string]$Executable, [string]$EntryName, [string]$TaskPath = "")
     $exists = $false
     $manufacturer = "Não identificado"
+    $signer = ""
     $signature = "Não verificada"
     $context = Get-StartupLocationContext -Executable $Executable -TaskPath $TaskPath
     $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
@@ -551,6 +564,7 @@ function Get-StartupFileAssessment {
             }
         }
         $signature = [string]$script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)].Status
+        $signer = Get-ExecutablePublisher -Path $Executable
         if ($signature -eq "Não assinado") {
             $context += "; arquivo sem assinatura digital"
         } elseif ($signature -eq "Assinatura válida") {
@@ -564,7 +578,7 @@ function Get-StartupFileAssessment {
     } else {
         $signature = "Executável não identificado"
     }
-    return [pscustomobject]@{Executável=$displayPath;Fabricante=$manufacturer;Assinatura=$signature;Contexto=$context}
+    return [pscustomobject]@{Executável=$displayPath;Fabricante=$manufacturer;Signatário=$signer;Assinatura=$signature;Contexto=$context}
 }
 
 function Format-StartupTaskTrigger {
@@ -927,6 +941,7 @@ function Get-StartupInventory {
                 Gatilho = "Logon/inicialização"
                 "Tipo de ação" = "Aplicativo/atalho"
                 Fabricante = $assessment.Fabricante
+                Signatário = $assessment.Signatário
                 Assinatura = $assessment.Assinatura
                 Executável = $assessment.Executável
                 Componente = "—"
@@ -935,7 +950,7 @@ function Get-StartupInventory {
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
     }
 
     if ($script:CancelRefresh) { return $rows }
@@ -1016,6 +1031,7 @@ function Get-StartupInventory {
 
             if ($assessments.Count -gt 0) {
                 $manufacturer = (($assessments | ForEach-Object { $_.Fabricante } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
+                $signer = (($assessments | ForEach-Object { $_.Signatário } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 $signature = (($assessments | ForEach-Object { $_.Assinatura } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 $context = (($assessments | ForEach-Object { $_.Contexto } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 if (-not $manufacturer) { $manufacturer = "Não identificado" }
@@ -1023,6 +1039,7 @@ function Get-StartupInventory {
                 if (-not $context) { $context = "Arquivo associado; origem precisa ser avaliada" }
             } else {
                 $manufacturer = "Não identificado"
+                $signer = ""
                 $signature = if ($actionTypes -contains "Manipulador COM") { "Servidor COM não localizado" } else { "Não aplicável à ação" }
                 $context = Get-StartupLocationContext -TaskPath ([string]$task.TaskPath)
                 if ($context -eq "Localização não classificada") { $context = "Ação sem arquivo associado identificado" }
@@ -1038,6 +1055,7 @@ function Get-StartupInventory {
                 Gatilho = Format-StartupTaskTrigger -Triggers $task.Triggers
                 "Tipo de ação" = (($actionTypes | Select-Object -Unique) -join "; ")
                 Fabricante = $manufacturer
+                Signatário = $signer
                 Assinatura = $signature
                 Executável = if ($executables.Count) { (($executables | Select-Object -Unique) -join " | ") } else { "—" }
                 Componente = if ($components.Count) { (($components | Select-Object -Unique) -join " | ") } else { "—" }
@@ -1109,6 +1127,7 @@ function Get-ServiceInventory {
             $targetPath = if ($isSharedHost) { $serviceDll } else { $executable }
             $targetKind = if ($isSharedHost) { "DLL do serviço" } elseif ($executable) { "Executável do serviço" } else { "Arquivo do serviço não identificado" }
             $manufacturer = "Não identificado"
+            $signer = ""
             $signature = "Arquivo do serviço não identificado"
             $hostSignature = "Não aplicável"
             $context = "Consulta limitada: arquivo real do serviço não identificado"
@@ -1141,15 +1160,7 @@ function Get-ServiceInventory {
                 }
                 $signature = [string]$script:SignatureCache[(Get-FileCacheKey -Path $targetPath)]
 
-                if ($manufacturer -eq "Não identificado") {
-                    try {
-                        $targetCertificate = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
-                        if ($targetCertificate.SignerCertificate) {
-                            $certificateName = [string]$targetCertificate.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-                            if (-not [string]::IsNullOrWhiteSpace($certificateName)) { $manufacturer = $certificateName.Trim() }
-                        }
-                    } catch { }
-                }
+                $signer = Get-ExecutablePublisher -Path $targetPath
 
                 $context = Get-StartupLocationContext -Executable $targetPath
                 if ($signature -eq "Não assinado") { $context += "; arquivo sem assinatura digital" }
@@ -1208,6 +1219,7 @@ function Get-ServiceInventory {
                 Usuário = [string]$service.StartName
                 PID = [string]$service.ProcessId
                 Fabricante = $manufacturer
+                Signatário = $signer
                 Assinatura = $signature
                 "Assinatura do host" = $hostSignature
                 "Arquivo avaliado" = if ($targetPath) { $targetPath } else { "Não identificado" }
@@ -1217,7 +1229,7 @@ function Get-ServiceInventory {
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Assinatura="";"Assinatura do host"="";"Arquivo avaliado"="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Signatário="";Assinatura="";"Assinatura do host"="";"Arquivo avaliado"="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
     }
     return $rows
 }
