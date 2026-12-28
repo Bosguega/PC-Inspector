@@ -75,7 +75,7 @@ function Get-StartupLocationContext {
     param([string]$Executable, [string]$TaskPath = "")
     if ($TaskPath -like "\Microsoft\Windows\*") { return "Localização: pasta de tarefas Microsoft/Windows" }
     if ($Executable -match '^[A-Za-z]:\\Windows\\') { return "Localização: pasta do Windows" }
-    if ($Executable -match '^[A-Za-z]:\\Program Files(?: \\(x86\\))?\\') { return "Localização: Program Files" }
+    if ($Executable -match '^[A-Za-z]:\\Program Files(?: \(x86\))?\\') { return "Localização: Program Files" }
     return "Localização não classificada"
 }
 
