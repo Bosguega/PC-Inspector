@@ -1394,14 +1394,13 @@ function Get-DriverInventory {
 
             if ($deviceId -and $pnpPropertyCommand) {
                 $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath","DEVPKEY_Device_Parent","DEVPKEY_Device_ContainerId","DEVPKEY_Device_Class","DEVPKEY_Device_Service")
-                foreach ($propertyName in $propertyNames) {
-                    if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
-                    try {
-                        foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyName -ErrorAction Stop)) {
-                            if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
-                        }
-                    } catch { }
-                }
+                try {
+                    # Get-PnpDeviceProperty accepts multiple keys in one call.
+                    # Batch them to avoid ten separate CIM requests per device.
+                    foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyNames -ErrorAction Stop)) {
+                        if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
+                    }
+                } catch { }
             }
 
             # Registry metadata is a final read-only fallback for devices whose
