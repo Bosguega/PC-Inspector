@@ -2203,7 +2203,7 @@ function Refresh-All {
         if ($script:CancelRefresh) {
             $statusLabel.Text = "Coleta cancelada. Etapas concluídas foram preservadas; a etapa interrompida manteve os dados anteriores."
         } elseif ($script:RefreshFailures.Count -gt 0) {
-            $failedStages = @($script:RefreshFailures | ForEach-Object { ($_ -split \":\", 2)[0] }) -join \", \"
+            $failedStages = @($script:RefreshFailures | ForEach-Object { ($_ -split ':', 2)[0] }) -join ', '
             $statusLabel.Text = "Coleta finalizada com falha(s) em: $failedStages. Consulte novamente ou tente outra coleta."
         } else {
             $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Todas as etapas concluídas."
