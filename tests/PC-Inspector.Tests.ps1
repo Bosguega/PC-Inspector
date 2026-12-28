@@ -65,7 +65,8 @@ $functionsToLoad = @(
     "Get-ProcessContext",
     "Get-NetworkAddressScope",
     "Mask-NetworkEndpoint",
-    "ConvertFrom-PnpDeviceState"
+    "ConvertFrom-PnpDeviceState",
+    "Get-FileCacheKey"
 )
 
 foreach ($functionName in $functionsToLoad) {
@@ -280,6 +281,41 @@ Invoke-Test "Texto que não é endpoint permanece inalterado" {
     Assert-Equal "Non-endpoint text" "conexão local" (Mask-NetworkEndpoint "conexão local")
 }
 
+Invoke-Test "Chave de cache de arquivo é estável enquanto metadados não mudam" {
+    $tempFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $first = Get-FileCacheKey -Path $tempFile
+        $second = Get-FileCacheKey -Path $tempFile
+        Assert-Equal "Stable cache key" $first $second
+    } finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
+}
+Invoke-Test "Chave de cache muda quando tamanho do arquivo muda" {
+    $tempFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $first = Get-FileCacheKey -Path $tempFile
+        [System.IO.File]::AppendAllText($tempFile, "updated")
+        $second = Get-FileCacheKey -Path $tempFile
+        if ($first -ceq $second) { throw "A chave não mudou após alteração do tamanho." }
+    } finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
+}
+Invoke-Test "Arquivo sem metadados confiáveis não reutiliza chave de cache" {
+    $first = Get-FileCacheKey -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString("N") + ".missing"))
+    $second = Get-FileCacheKey -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString("N") + ".missing"))
+    if ($first -ceq $second) { throw "Arquivos sem metadados receberam chave reutilizável." }
+}
+Invoke-Test "Caches de assinatura usam caminho e metadados do arquivo" {
+    $source = Get-Content -LiteralPath $sourcePath -Raw
+    if ($source -match '\$script:(?:SignatureCache|StartupSignatureCache|PublisherCache)\[(?:\$path|\$Executable|\$executable|\$targetPath|\$driverPath|\$Path)\]') {
+        throw "Foi encontrado acesso ao cache usando somente o caminho."
+    }
+    if ($source -notmatch 'Get-FileCacheKey\s+-Path\s+\$driverPath') {
+        throw "Cache de assinatura de drivers não usa metadados."
+    }
+}
 Invoke-Test "Estado PnP código zero indica funcionamento correto" {
     Assert-Equal "PnP code zero" "Funcionando corretamente" (ConvertFrom-PnpDeviceState 0)
 }
