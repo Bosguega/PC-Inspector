@@ -134,6 +134,70 @@ function Update-RefreshHeartbeat {
     return (-not $script:CancelRefresh)
 }
 
+function Get-LolbinUsageAssessment {
+    param([string]$Executable, [string]$Arguments = "")
+
+    if ([string]::IsNullOrWhiteSpace($Executable)) { return "—" }
+    try {
+        $name = [System.IO.Path]::GetFileName($Executable.Trim('"')).ToLowerInvariant()
+    } catch {
+        $name = ($Executable -split '[\\/]' | Select-Object -Last 1).ToLowerInvariant()
+    }
+
+    $knownHosts = @(
+        "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
+        "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe"
+    )
+    if ($name -notin $knownHosts) { return "—" }
+
+    $text = [string]$Arguments
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return "Utilitário de uso dual; argumentos não disponíveis para análise."
+    }
+
+    $hasRemoteReference = $text -match '(?i)\bhttps?://|\bftp://|\\\\[^\\\s]+\\[^\\\s]+'
+    $hasEncodedCommand = $text -match '(?i)(?:^|\s)-(?:enc|encodedcommand)(?:\s|:|$)'
+    $hasDynamicExecution = $text -match '(?i)\b(?:iex|invoke-expression|downloadstring|downloadfile|frombase64string|start-bitstransfer|invoke-webrequest|webclient)\b'
+    $hasInlineScript = $text -match '(?i)(?:javascript:|vbscript:|scrobj\.dll)'
+    $hasScriptFile = $text -match '(?i)(?:^|[\s""''])[^\s""'']+\.(?:ps1|psm1|vbs|vbe|js|jse|hta|sct|wsf)(?:\s|$)'
+    $observations = [System.Collections.Generic.List[string]]::new()
+
+    switch ($name) {
+        { $_ -in @("powershell.exe", "pwsh.exe") } {
+            if ($hasEncodedCommand) { $observations.Add("Comando PowerShell codificado; conteúdo não foi executado nem decodificado") }
+            if ($hasRemoteReference) { $observations.Add("Referência a conteúdo remoto nos argumentos") }
+            if ($hasDynamicExecution) { $observations.Add("Comando com padrão de carregamento ou execução dinâmica") }
+            if ($hasScriptFile) { $observations.Add("Arquivo de script informado nos argumentos") }
+        }
+        { $_ -in @("wscript.exe", "cscript.exe") } {
+            if ($hasRemoteReference) { $observations.Add("Referência remota nos argumentos do host de scripts") }
+            if ($hasScriptFile) { $observations.Add("Arquivo de script informado ao host") }
+        }
+        "mshta.exe" {
+            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Conteúdo remoto ou script inline informado ao MSHTA") }
+            elseif ($text -match '(?i)\.hta(?:\s|$)') { $observations.Add("Arquivo HTA informado ao MSHTA") }
+        }
+        "rundll32.exe" {
+            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Referência remota ou script inline nos argumentos do Rundll32") }
+            elseif ($text -match '(?i)\.dll\s*,') { $observations.Add("DLL e ponto de entrada informados") }
+        }
+        "regsvr32.exe" {
+            if ($hasRemoteReference -or $text -match '(?i)/i\s*:') { $observations.Add("Parâmetro de instalação/registro de componente informado") }
+        }
+        "certutil.exe" {
+            if ($hasRemoteReference -or $text -match '(?i)-(?:urlcache|decode|decodehex)\b') { $observations.Add("Parâmetro de transferência ou conversão de certificado/arquivo informado") }
+        }
+        "bitsadmin.exe" {
+            if ($hasRemoteReference -or $text -match '(?i)/(?:transfer|addfile|addfilewithcredentials)\b') { $observations.Add("Parâmetro de transferência BITS informado") }
+        }
+    }
+
+    if ($observations.Count -gt 0) {
+        return "Requer contexto: " + (($observations | Select-Object -Unique) -join "; ")
+    }
+    return "Utilitário de uso dual; nenhum padrão específico detectado nos argumentos."
+}
+
 function Get-ProcessInventory {
     $items = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
         if (-not (Update-RefreshHeartbeat -Stage "Processos")) { return }
@@ -168,13 +232,14 @@ function Get-ProcessInventory {
             $signature = $script:SignatureCache[(Get-FileCacheKey -Path $path)]
         }
         $context = Get-ProcessContext -Name $p.Name -ProcessId $p.ProcessId -Path $path
-
+        $usageObserved = Get-LolbinUsageAssessment -Executable $path -Arguments ([string]$p.CommandLine)
 
         [pscustomobject]@{
             Processo = $p.Name
             PID = $p.ProcessId
             "Uso de memória (MB)" = if ($p.WorkingSetSize) { [math]::Round($p.WorkingSetSize / 1MB, 1) } else { 0 }
             Contexto = $context
+            "Uso observado" = $usageObserved
             Assinatura = $signature
             Caminho = if ($path) { $path } else { "Caminho não acessível" }
         }
@@ -531,12 +596,13 @@ function Resolve-StartupExecutable {
 }
 
 function Get-StartupFileAssessment {
-    param([string]$Executable, [string]$EntryName, [string]$TaskPath = "")
+    param([string]$Executable, [string]$EntryName, [string]$TaskPath = "", [string]$Arguments = "")
     $exists = $false
     $manufacturer = "Não identificado"
     $signer = ""
     $signature = "Não verificada"
     $context = Get-StartupLocationContext -Executable $Executable -TaskPath $TaskPath
+    $usageObserved = Get-LolbinUsageAssessment -Executable $Executable -Arguments $Arguments
     $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
     if ($Executable -and (Test-Path -LiteralPath $Executable -PathType Leaf)) {
         $exists = $true
@@ -580,7 +646,7 @@ function Get-StartupFileAssessment {
     } else {
         $signature = "Executável não identificado"
     }
-    return [pscustomobject]@{Executável=$displayPath;Fabricante=$manufacturer;Signatário=$signer;Assinatura=$signature;Contexto=$context}
+    return [pscustomobject]@{Executável=$displayPath;Fabricante=$manufacturer;Signatário=$signer;Assinatura=$signature;Contexto=$context;UsoObservado=$usageObserved}
 }
 
 function Format-StartupTaskTrigger {
@@ -933,7 +999,7 @@ function Get-StartupInventory {
             $entry = $_
             $command = [string]$entry.Command
             $executable = Resolve-StartupExecutable -Command $command
-            $assessment = Get-StartupFileAssessment -Executable $executable -EntryName ([string]$entry.Name)
+            $assessment = Get-StartupFileAssessment -Executable $executable -EntryName ([string]$entry.Name) -Arguments $command
             $startupState = Get-StartupApprovalStatus -Name ([string]$entry.Name) -Location ([string]$entry.Location) -Command $command
             $rows.Add([pscustomobject]@{
                 Tipo = "Programa de inicialização"
@@ -948,6 +1014,7 @@ function Get-StartupInventory {
                 Executável = $assessment.Executável
                 Componente = "—"
                 Contexto = $assessment.Contexto
+                "Uso observado" = $assessment.UsoObservado
                 Detalhes = $command
             })
         }
@@ -991,7 +1058,7 @@ function Get-StartupInventory {
                     $resolved = Resolve-StartupExecutable -Command $execute
                     if ($resolved) {
                         $executables.Add($resolved)
-                        $assessments.Add((Get-StartupFileAssessment -Executable $resolved -EntryName $task.TaskName -TaskPath $task.TaskPath))
+                        $assessments.Add((Get-StartupFileAssessment -Executable $resolved -EntryName $task.TaskName -TaskPath $task.TaskPath -Arguments $arguments))
                     }
                     $detail = if ($resolved) { "Executar: $resolved" } else { "Executar: caminho não informado" }
                     if ($arguments) { $detail += " | Argumentos: $arguments" }
@@ -1036,6 +1103,8 @@ function Get-StartupInventory {
                 $signer = (($assessments | ForEach-Object { $_.Signatário } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 $signature = (($assessments | ForEach-Object { $_.Assinatura } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 $context = (($assessments | ForEach-Object { $_.Contexto } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
+                $usageObserved = (($assessments | ForEach-Object { $_.UsoObservado } | Where-Object { $_ -and $_ -ne "—" } | Select-Object -Unique) -join "; ")
+                if (-not $usageObserved) { $usageObserved = "—" }
                 if (-not $manufacturer) { $manufacturer = "Não identificado" }
                 if (-not $signature) { $signature = "Não consultada" }
                 if (-not $context) { $context = "Arquivo associado; origem precisa ser avaliada" }
@@ -1044,6 +1113,7 @@ function Get-StartupInventory {
                 $signer = ""
                 $signature = if ($actionTypes -contains "Manipulador COM") { "Servidor COM não localizado" } else { "Não aplicável à ação" }
                 $context = Get-StartupLocationContext -TaskPath ([string]$task.TaskPath)
+                $usageObserved = "—"
                 if ($context -eq "Localização não classificada") { $context = "Ação sem arquivo associado identificado" }
                 else { $context += "; arquivo associado não identificado" }
             }
@@ -1062,6 +1132,7 @@ function Get-StartupInventory {
                 Executável = if ($executables.Count) { (($executables | Select-Object -Unique) -join " | ") } else { "—" }
                 Componente = if ($components.Count) { (($components | Select-Object -Unique) -join " | ") } else { "—" }
                 Contexto = $context
+                "Uso observado" = $usageObserved
                 Detalhes = (($actionDetails | Select-Object -Unique) -join " | ")
             })
         }
