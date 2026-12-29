@@ -2327,7 +2327,7 @@ function Protect-ExportValue {
 }
 
 function Copy-CurrentTab {
-    param([bool]$MaskNetworkAddresses = $false)
+    param([bool]$MaskSensitiveData = $false)
     try {
         $tab = $tabs.SelectedTab
         $builder = [System.Text.StringBuilder]::new()
@@ -2336,11 +2336,19 @@ function Copy-CurrentTab {
         [void]$builder.AppendLine()
 
         if ($tab -eq $tabOverview) {
-            [void]$builder.AppendLine($machineLabel.Text)
-            [void]$builder.AppendLine($summaryLabel.Text)
+            $machineText = [string]$machineLabel.Text
+            $summaryText = [string]$summaryLabel.Text
+            $alertsText = [string]$alerts.Text
+            if ($MaskSensitiveData) {
+                $machineText = Protect-ExportValue -Value $machineText
+                $summaryText = Protect-ExportValue -Value $summaryText
+                $alertsText = Protect-ExportValue -Value $alertsText
+            }
+            [void]$builder.AppendLine($machineText)
+            [void]$builder.AppendLine($summaryText)
             [void]$builder.AppendLine()
             [void]$builder.AppendLine("Pontos que merecem atenção:")
-            [void]$builder.AppendLine($alerts.Text)
+            [void]$builder.AppendLine($alertsText)
         } else {
             $grid = switch ($tab) {
                 { $_ -eq $tabNetwork } { $gridNetwork; break }
@@ -2356,17 +2364,13 @@ function Copy-CurrentTab {
                 [void]$builder.AppendLine("Nenhum dado disponível nesta aba. Clique em Atualizar tudo.")
             } else {
                 $headers = @($grid.Columns | ForEach-Object { $_.HeaderText })
-                [void]$builder.AppendLine(($headers -join "`t"))
+                [void]$builder.AppendLine(($headers -join ([string][char]9)))
                 foreach ($row in $grid.Rows) {
                     if (-not $row.IsNewRow) {
                         $values = @($row.Cells | ForEach-Object {
                             $value = ([string]$_.Value) -replace '[\r\n\t]', ' '
-                            $header = [string]$grid.Columns[$_.ColumnIndex].HeaderText
-                            if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
-                                if ($header -match '^Endereço (local|remoto)$') {
-                                    $value = Mask-NetworkEndpoint -Endpoint $value
-                                }
-                                $value = Mask-UserProfilePath -Value $value
+                            if ($MaskSensitiveData) {
+                                $value = Protect-ExportValue -Value $value
                             }
                             $value
                         })
@@ -2376,11 +2380,11 @@ function Copy-CurrentTab {
             }
         }
 
-        if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
-            [void]$builder.Insert(0, ("PRIVACIDADE | Endereços IP e caminhos pessoais mascarados para compartilhamento; portas e demais dados foram preservados." + [Environment]::NewLine))
+        if ($MaskSensitiveData) {
+            [void]$builder.Insert(0, ("PRIVACIDADE | Nomes de usuário/computador, caminhos pessoais e endereços IP foram mascarados para compartilhamento." + [Environment]::NewLine))
         }
         [System.Windows.Forms.Clipboard]::SetText($builder.ToString())
-        $copyMode = if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) { " com censura de IPs e caminhos pessoais" } else { " sem censura adicional" }
+        $copyMode = if ($MaskSensitiveData) { " com censura de dados sensíveis" } else { " sem censura" }
         $statusLabel.Text = "Aba '$($tab.Text)' copiada$copyMode. Você já pode colar no chat."
     } catch {
         $statusLabel.Text = "Não foi possível copiar a aba: $($_.Exception.Message)"
@@ -2479,16 +2483,12 @@ $script:cancelRefreshButton.Add_Click({
     }
 })
 $copyTab.Add_Click({
-    if ($tabs.SelectedTab -eq $tabNetwork) {
-        $script:NetworkCopyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
-        $maskedItem = $script:NetworkCopyMenu.Items.Add("Copiar com censura (recomendado)")
-        $plainItem = $script:NetworkCopyMenu.Items.Add("Copiar sem censura")
-        $maskedItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $true })
-        $plainItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $false })
-        $script:NetworkCopyMenu.Show($copyTab, [System.Drawing.Point]::new(0, $copyTab.Height))
-    } else {
-        Copy-CurrentTab
-    }
+    $script:CopyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+    $maskedItem = $script:CopyMenu.Items.Add("Copiar com censura (recomendado)")
+    $plainItem = $script:CopyMenu.Items.Add("Copiar sem censura")
+    $maskedItem.Add_Click({ Copy-CurrentTab -MaskSensitiveData $true })
+    $plainItem.Add_Click({ Copy-CurrentTab -MaskSensitiveData $false })
+    $script:CopyMenu.Show($copyTab, [System.Drawing.Point]::new(0, $copyTab.Height))
 })
 $adminButton.Add_Click({
     if (Test-IsAdministrator) {
