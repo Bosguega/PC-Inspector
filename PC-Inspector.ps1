@@ -2293,6 +2293,39 @@ function Mask-UserProfilePath {
     return [regex]::Replace($Value, $pattern, '%USERPROFILE%', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
 }
 
+function Protect-ExportValue {
+    param([AllowNull()][string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+
+    $protected = Mask-UserProfilePath -Value $Value
+    $computerName = [string]$env:COMPUTERNAME
+    if (-not [string]::IsNullOrWhiteSpace($computerName)) {
+        $pattern = '(?i)(?<![A-Za-z0-9._-])' + [regex]::Escape($computerName) + '(?![A-Za-z0-9._-])'
+        $protected = [regex]::Replace($protected, $pattern, '%COMPUTERNAME%')
+    }
+
+    $userName = [string]$env:USERNAME
+    if (-not [string]::IsNullOrWhiteSpace($userName)) {
+        $pattern = '(?i)(?<![A-Za-z0-9._-])' + [regex]::Escape($userName) + '(?![A-Za-z0-9._-])'
+        $protected = [regex]::Replace($protected, $pattern, '%USERNAME%')
+    }
+
+    $ipv4Pattern = '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])'
+    $protected = [regex]::Replace($protected, $ipv4Pattern, [System.Text.RegularExpressions.MatchEvaluator]{
+        param($match)
+        $masked = Mask-NetworkEndpoint -Endpoint ($match.Value + ':0')
+        return $masked.Split(':')[0]
+    })
+
+    $ipv6EndpointPattern = '\[[0-9a-fA-F:]+\]:\d+'
+    $protected = [regex]::Replace($protected, $ipv6EndpointPattern, [System.Text.RegularExpressions.MatchEvaluator]{
+        param($match)
+        return (Mask-NetworkEndpoint -Endpoint $match.Value)
+    })
+
+    return $protected
+}
+
 function Copy-CurrentTab {
     param([bool]$MaskNetworkAddresses = $false)
     try {
