@@ -579,6 +579,26 @@ Invoke-Test "Inventário de drivers reutiliza o resultado Authenticode para stat
     }
 }
 
+Invoke-Test "Rede avalia assinatura uma vez por caminho entre endpoints TCP e UDP" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-NetworkInventory"
+    }, $true)
+    if ($null -eq $node) { throw "Get-NetworkInventory não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch '\$signatureByPath\s*=\s*@\{') {
+        throw "O inventário de rede não possui cache local de assinatura por caminho."
+    }
+    if (([regex]::Matches($body, '\$signatureByPath\.ContainsKey\(\$signatureLookupKey\)')).Count -ne 2 -or
+        ([regex]::Matches($body, '\$signatureByPath\[\$signatureLookupKey\]\s*=\s*\$signature')).Count -ne 2) {
+        throw "TCP e UDP não reutilizam a assinatura por caminho."
+    }
+    if ($body -match 'Get-FileCacheKey\s+-Path\s+\$path\)\)') {
+        throw "A chave de metadados ainda é recalculada várias vezes por endpoint."
+    }
+}
+
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
