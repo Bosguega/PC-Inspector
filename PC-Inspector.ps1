@@ -365,6 +365,8 @@ function Get-HttpSysListenerMap {
 
 function Get-NetworkInventory {
     $processInfo = @{}
+    # Cache signature results locally: many endpoints can share one executable.
+    $signatureByPath = @{}
     try {
         Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
             if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
@@ -407,16 +409,23 @@ function Get-NetworkInventory {
             elseif ($path) {"Processo com caminho identificado"}
             else {"Caminho não disponível nesta coleta"}
 
-            $signature = "Não consultada (caminho indisponível)"
-            if ($path -and (Test-SafeFilePath $path)) {
-                if (-not $script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $path))) {
-                    try {
-                        $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
-                        $script:SignatureCache[(Get-FileCacheKey -Path $path)] = if ($sig.Status -eq "Valid") {"Assinatura válida"} elseif ($sig.Status -eq "NotSigned") {"Não assinado"} else {"Assinatura: $($sig.Status)"}
-                    } catch {$script:SignatureCache[(Get-FileCacheKey -Path $path)] = "Não verificado"}
-                }
-                $signature = [string]$script:SignatureCache[(Get-FileCacheKey -Path $path)]
-            } elseif ($path) {$signature = "Arquivo não localizado"}
+            $signatureLookupKey = if ($path) { $path } else { "<sem-caminho>:$id" }
+            if ($signatureByPath.ContainsKey($signatureLookupKey)) {
+                $signature = [string]$signatureByPath[$signatureLookupKey]
+            } else {
+                $signature = "Não consultada (caminho indisponível)"
+                if ($path -and (Test-SafeFilePath $path)) {
+                    $fileCacheKey = Get-FileCacheKey -Path $path
+                    if (-not $script:SignatureCache.ContainsKey($fileCacheKey)) {
+                        try {
+                            $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+                            $script:SignatureCache[$fileCacheKey] = if ($sig.Status -eq "Valid") {"Assinatura válida"} elseif ($sig.Status -eq "NotSigned") {"Não assinado"} else {"Assinatura: $($sig.Status)"}
+                        } catch {$script:SignatureCache[$fileCacheKey] = "Não verificado"}
+                    }
+                    $signature = [string]$script:SignatureCache[$fileCacheKey]
+                } elseif ($path) {$signature = "Arquivo não localizado"}
+                $signatureByPath[$signatureLookupKey] = $signature
+            }
 
             $state = switch ([string]$c.State) {
                 "Bound" {"Reservada localmente"}
@@ -456,12 +465,22 @@ function Get-NetworkInventory {
             $name = if ($p -and $p.Name) {$p.Name} elseif ($id -eq 4) {"System"} else {"Desconhecido"}
             $path = if ($p) {[string]$p.Path} else {""}
             $services = if ($serviceInfo.ContainsKey($id)) {@($serviceInfo[$id].ToArray()) -join ", "} else {""}
-            $signature = "Não consultada (caminho indisponível)"
-            if ($path -and (Test-SafeFilePath $path)) {
-                if (-not $script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $path))) {
-                    try {$sig=Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop;$script:SignatureCache[(Get-FileCacheKey -Path $path)]=if($sig.Status -eq "Valid"){"Assinatura válida"}elseif($sig.Status -eq "NotSigned"){"Não assinado"}else{"Assinatura: $($sig.Status)"}} catch {$script:SignatureCache[(Get-FileCacheKey -Path $path)]="Não verificado"}
-                }
-                $signature = [string]$script:SignatureCache[(Get-FileCacheKey -Path $path)]
+            $signatureLookupKey = if ($path) { $path } else { "<sem-caminho>:$id" }
+            if ($signatureByPath.ContainsKey($signatureLookupKey)) {
+                $signature = [string]$signatureByPath[$signatureLookupKey]
+            } else {
+                $signature = "Não consultada (caminho indisponível)"
+                if ($path -and (Test-SafeFilePath $path)) {
+                    $fileCacheKey = Get-FileCacheKey -Path $path
+                    if (-not $script:SignatureCache.ContainsKey($fileCacheKey)) {
+                        try {
+                            $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+                            $script:SignatureCache[$fileCacheKey] = if ($sig.Status -eq "Valid") {"Assinatura válida"} elseif ($sig.Status -eq "NotSigned") {"Não assinado"} else {"Assinatura: $($sig.Status)"}
+                        } catch {$script:SignatureCache[$fileCacheKey] = "Não verificado"}
+                    }
+                    $signature = [string]$script:SignatureCache[$fileCacheKey]
+                } elseif ($path) {$signature = "Arquivo não localizado"}
+                $signatureByPath[$signatureLookupKey] = $signature
             }
             $local = if ([string]$e.LocalAddress -match ':') {"[{0}]:{1}" -f $e.LocalAddress,$e.LocalPort} else {"{0}:{1}" -f $e.LocalAddress,$e.LocalPort}
             $context = if ($id -eq 4) {"Núcleo do Windows (PID 4)"} elseif ($services) {"Serviço(s): $services"} elseif ($path) {"Processo com caminho identificado"} else {"Caminho não disponível nesta coleta"}
