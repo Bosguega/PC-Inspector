@@ -558,6 +558,27 @@ Invoke-Test "Tarefas agendadas encaminham os argumentos da ação para análise"
         throw "Os argumentos das tarefas agendadas não chegam à análise de uso."
     }
 }
+Invoke-Test "Inventário de drivers reutiliza o resultado Authenticode para status e signatário" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-DriverInventory"
+    }, $true)
+    if ($null -eq $node) { throw "Get-DriverInventory não encontrada." }
+    $body = $node.Extent.Text
+    $systemDriverSection = ($body -split '# PnP''s IsSigned value', 2)[0]
+    if ($systemDriverSection -notmatch '\$driverCacheKey\s*=\s*Get-FileCacheKey\s+-Path\s+\$driverPath' -or
+        $systemDriverSection -notmatch '\$script:PublisherCache\[\$driverCacheKey\]\s*=\s*Get-AuthenticodeSignerName\s+-Signature\s+\$sig') {
+        throw "Status e signatário não compartilham a chave/resultado de assinatura do driver."
+    }
+    if ($systemDriverSection -match '\$cert\s*=\s*Get-AuthenticodeSignature') {
+        throw "A assinatura do driver ainda é consultada novamente apenas para obter o signatário."
+    }
+    if ($systemDriverSection -notmatch '\$script:PublisherCache\.ContainsKey\(\$driverCacheKey\)') {
+        throw "O signatário em cache não é reutilizado."
+    }
+}
+
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
