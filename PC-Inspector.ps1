@@ -2402,6 +2402,7 @@ function Write-ExportCsv {
 function Get-ExportSourceMetadata {
     $branch = "Não disponível"
     $commit = "Não disponível"
+    $workingTree = "Não verificado"
     $git = Get-Command git.exe -ErrorAction SilentlyContinue
     if ($git -and $git.Source) {
         try {
@@ -2412,8 +2413,14 @@ function Get-ExportSourceMetadata {
             $commitValue = & $git.Source -C $PSScriptRoot rev-parse HEAD 2>$null
             if ($LASTEXITCODE -eq 0 -and $commitValue) { $commit = [string]($commitValue | Select-Object -First 1) }
         } catch { }
+        try {
+            $statusValue = & $git.Source -C $PSScriptRoot status --porcelain 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $workingTree = if ([string]::IsNullOrWhiteSpace(($statusValue -join ""))) { "Limpa" } else { "Com alterações locais" }
+            }
+        } catch { }
     }
-    return [pscustomobject]@{ Branch = $branch; Commit = $commit }
+    return [pscustomobject]@{ Branch = $branch; Commit = $commit; WorkingTree = $workingTree }
 }
 
 function New-OverviewExportTable {
@@ -2518,8 +2525,17 @@ function Export-DiagnosticPackage {
             [pscustomobject]@{ Name = "completo"; Directory = $completeDirectory; Mask = $false }
             [pscustomobject]@{ Name = "compartilhavel"; Directory = $shareDirectory; Mask = $true }
         )) {
+            $fileDetails = [System.Collections.Generic.List[object]]::new()
             foreach ($fileName in $tableMap.Keys) {
-                Write-ExportCsv -Table $tableMap[$fileName] -Path (Join-Path $mode.Directory $fileName) -MaskSensitiveData $mode.Mask
+                $csvPath = Join-Path $mode.Directory $fileName
+                Write-ExportCsv -Table $tableMap[$fileName] -Path $csvPath -MaskSensitiveData $mode.Mask
+                $fileHash = Get-FileHash -LiteralPath $csvPath -Algorithm SHA256 -ErrorAction Stop
+                $fileInfo = Get-Item -LiteralPath $csvPath -ErrorAction Stop
+                $fileDetails.Add([pscustomobject]@{
+                    nome = $fileName
+                    sha256 = [string]$fileHash.Hash
+                    tamanho_bytes = [long]$fileInfo.Length
+                })
             }
 
             $summaryLines = [System.Collections.Generic.List[string]]::new()
@@ -2531,6 +2547,7 @@ function Export-DiagnosticPackage {
             $summaryLines.Add("Executado como administrador: $(Test-IsAdministrator)")
             $summaryLines.Add("Branch de origem: $($source.Branch)")
             $summaryLines.Add("Commit de origem: $($source.Commit)")
+            $summaryLines.Add("Árvore de trabalho: $($source.WorkingTree)")
             $summaryLines.Add("Estado: coleta completa")
             $summaryLines.Add("")
             $summaryLines.Add("Etapas:")
@@ -2559,11 +2576,14 @@ function Export-DiagnosticPackage {
                 administrador = [bool](Test-IsAdministrator)
                 branch_origem = $source.Branch
                 commit_origem = $source.Commit
+                arvore_de_trabalho = $source.WorkingTree
                 estado_coleta = "Completa"
                 modalidade = $mode.Name
                 censura_aplicada = [bool]$mode.Mask
                 etapas = $stageDetails
+                integridade = "SHA-256 calculado individualmente após a gravação dos CSVs"
                 arquivos_csv = @($tableMap.Keys)
+                arquivos = @($fileDetails.ToArray())
             }
             $metadataText = $metadata | ConvertTo-Json -Depth 6
             if ($mode.Mask) { $metadataText = Protect-ExportValue -Value $metadataText }
@@ -2719,6 +2739,7 @@ function Refresh-All {
     $refreshAll.Enabled = $false
     $adminButton.Enabled = $false
     $copyTab.Enabled = $false
+    $exportPackage.Enabled = $false
     $script:cancelRefreshButton.Enabled = $true
     try {
         $stages = @(
