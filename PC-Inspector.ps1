@@ -85,17 +85,17 @@ function Get-AuthenticodeSignerName {
 }
 
 function Get-ExecutablePublisher {
-    param([string]$Path)
+    param([string]$Path, [string]$CacheKey = "")
     if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
-    $cacheKey = Get-FileCacheKey -Path $Path
-    if ($script:PublisherCache.ContainsKey($cacheKey)) { return [string]$script:PublisherCache[$cacheKey] }
+    if ([string]::IsNullOrWhiteSpace($CacheKey)) { $CacheKey = Get-FileCacheKey -Path $Path }
+    if ($script:PublisherCache.ContainsKey($CacheKey)) { return [string]$script:PublisherCache[$CacheKey] }
 
     $signer = ""
     try {
         $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
         $signer = Get-AuthenticodeSignerName -Signature $signature
     } catch { }
-    $script:PublisherCache[$cacheKey] = $signer
+    $script:PublisherCache[$CacheKey] = $signer
     return $signer
 }
 
@@ -700,7 +700,7 @@ function Get-StartupFileAssessment {
             }
         }
         $signature = [string]$script:StartupSignatureCache[$executableCacheKey].Status
-        $signer = Get-ExecutablePublisher -Path $Executable
+        $signer = Get-ExecutablePublisher -Path $Executable -CacheKey $executableCacheKey
         if ($signature -eq "Não assinado") {
             $context += "; arquivo sem assinatura digital"
         } elseif ($signature -eq "Assinatura válida") {
