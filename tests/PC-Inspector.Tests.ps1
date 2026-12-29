@@ -941,7 +941,7 @@ Invoke-Test "Pacotes locais são ignorados pelo Git por padrão" {
     $ignorePath = Join-Path $projectRoot ".gitignore"
     if (-not [System.IO.File]::Exists($ignorePath)) { throw "Arquivo .gitignore não encontrado." }
     $ignoreText = [System.IO.File]::ReadAllText($ignorePath)
-    if ($ignoreText -notmatch '(?m)^coletas-locais/$') {
+    if ($ignoreText -notmatch '(?m)^coletas-locais/\r?$') {
         throw "A pasta de relatórios locais não está protegida contra commits acidentais."
     }
 }
