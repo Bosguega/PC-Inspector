@@ -69,6 +69,8 @@ $functionsToLoad = @(
     "Mask-NetworkEndpoint",
     "Mask-UserProfilePath",
     "Protect-ExportValue",
+    "ConvertTo-SafeCsvValue",
+    "ConvertTo-CsvField",
     "ConvertFrom-PnpDeviceState",
     "Get-FileCacheKey",
     "Get-FileCacheKeyFromItem",
@@ -791,6 +793,23 @@ Invoke-Test "Menu de cópia oferece explicitamente as versões censurada e integ
         $handler -notmatch 'MaskSensitiveData') {
         throw "As duas modalidades de cópia não estão disponíveis."
     }
+}
+
+
+Invoke-Test "CSV neutraliza valores iniciados por operadores de fórmula" {
+    $tabFormula = ([string][char]9) + "=1+1"
+    foreach ($value in @("=1+1", "+SUM(A1:A2)", "-1+2", "@SUM(A1)", $tabFormula, "  =1+1")) {
+        $actual = ConvertTo-SafeCsvValue -Value $value
+        if (-not $actual.StartsWith("'")) { throw "Valor perigoso não foi neutralizado: [$value]" }
+    }
+    Assert-Equal "Texto comum preservado" "Microsoft Windows" (ConvertTo-SafeCsvValue -Value "Microsoft Windows")
+    Assert-Equal "Vazio preservado" "" (ConvertTo-SafeCsvValue -Value "")
+}
+
+Invoke-Test "CSV escapa aspas e preserva delimitadores e quebras de linha" {
+    $inputValue = 'Texto com "aspas", vírgula' + [char]13 + [char]10 + 'e nova linha'
+    $expected = '"Texto com ""aspas"", vírgula' + [char]13 + [char]10 + 'e nova linha"'
+    Assert-Equal "CSV escaping" $expected (ConvertTo-CsvField -Value $inputValue)
 }
 
 Invoke-Test "Censura global mascara zona de escopo de IPv6" {
