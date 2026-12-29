@@ -71,6 +71,7 @@ $functionsToLoad = @(
     "Protect-ExportValue",
     "ConvertTo-SafeCsvValue",
     "ConvertTo-CsvField",
+    "Write-ExportCsv",
     "ConvertFrom-PnpDeviceState",
     "Get-FileCacheKey",
     "Get-FileCacheKeyFromItem",
@@ -816,6 +817,117 @@ Invoke-Test "Censura global mascara zona de escopo de IPv6" {
     $actual = Protect-ExportValue -Value "Destino [fe80::1234%Ethernet0]:443"
     if (-not $actual.Contains("[fe80:0000:0000:0000:****:****:****:****%*]:443")) {
         throw "A zona de escopo IPv6 ou o endereço permaneceu exposto: $actual"
+    }
+}
+
+
+Invoke-Test "CSV compartilhável grava UTF-8, mascara dados e neutraliza fórmulas" {
+    $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+    if ([string]::IsNullOrWhiteSpace($profile)) { $profile = [string]$env:USERPROFILE }
+    $table = [System.Data.DataTable]::new()
+    [void]$table.Columns.Add("Campo", [string])
+    [void]$table.Columns.Add("Valor", [string])
+
+    $row = $table.NewRow()
+    $row["Campo"] = "IP"
+    $row["Valor"] = "203.0.113.45:443"
+    [void]$table.Rows.Add($row)
+
+    $row = $table.NewRow()
+    $row["Campo"] = "Fórmula"
+    $row["Valor"] = "=1+1"
+    [void]$table.Rows.Add($row)
+
+    $row = $table.NewRow()
+    $row["Campo"] = "Texto"
+    $row["Valor"] = 'Texto com "aspas", vírgula'
+    [void]$table.Rows.Add($row)
+
+    if (-not [string]::IsNullOrWhiteSpace($profile)) {
+        $row = $table.NewRow()
+        $row["Campo"] = "Caminho"
+        $row["Valor"] = $profile + "\AppData\Local\Vendor\app.exe"
+        [void]$table.Rows.Add($row)
+    }
+
+    $path = Join-Path ([System.IO.Path]::GetTempPath()) ("pc-inspector-" + [guid]::NewGuid().ToString("N") + ".csv")
+    try {
+        Write-ExportCsv -Table $table -Path $path -MaskSensitiveData $true
+        $content = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+        $bytes = [System.IO.File]::ReadAllBytes($path)
+        if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+            throw "O CSV não foi gravado com BOM UTF-8."
+        }
+        if (-not $content.Contains("203.0.*.*:443")) { throw "O IPv4 público não foi censurado no CSV." }
+        if ($content.Contains("203.0.113.45")) { throw "O IPv4 original permaneceu no CSV compartilhável." }
+        if (-not $content.Contains("'=1+1")) { throw "A fórmula não foi neutralizada no CSV." }
+        if (-not $content.Contains('""aspas""')) { throw "As aspas internas não foram escapadas corretamente." }
+        if (-not [string]::IsNullOrWhiteSpace($profile)) {
+            if ($content.Contains($profile)) { throw "O caminho do perfil permaneceu exposto no CSV." }
+            if (-not $content.Contains("%USERPROFILE%\AppData\Local\Vendor\app.exe")) {
+                throw "O restante útil do caminho não foi preservado."
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Invoke-Test "Pacote completo define as oito abas e as duas modalidades de saída" {
+    $exportFunction = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Export-DiagnosticPackage"
+    }, $true)
+    if ($null -eq $exportFunction) { throw "Função de exportação do pacote não encontrada." }
+    $body = $exportFunction.Extent.Text
+    foreach ($file in @("visao-geral.csv","rede.csv","processos.csv","usuarios.csv","inicializacao.csv","protecao.csv","servicos.csv","drivers.csv")) {
+        if (-not $body.Contains($file)) { throw "Arquivo ausente no pacote: $file" }
+    }
+    if ($body -notmatch '"completo"' -or $body -notmatch '"compartilhavel"' -or
+        $body -notmatch 'resumo\.txt' -or $body -notmatch 'metadados\.json') {
+        throw "As duas modalidades ou seus arquivos de contexto estão incompletos."
+    }
+}
+
+Invoke-Test "Pacote só é liberado após coleta completa e sem falhas" {
+    $refresh = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Refresh-All"
+    }, $true)
+    $exportFunction = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Export-DiagnosticPackage"
+    }, $true)
+    if ($null -eq $refresh -or $null -eq $exportFunction) { throw "Funções de coleta/exportação não encontradas." }
+    if ($refresh.Extent.Text -notmatch '\$script:LastRefreshComplete\s*=\s*\$false' -or
+        $refresh.Extent.Text -notmatch '\$script:RefreshFailures\.Count\s+-eq\s+0' -or
+        $refresh.Extent.Text -notmatch '\$exportPackage\.Enabled\s*=\s*\$script:LastRefreshComplete') {
+        throw "A disponibilidade do pacote não acompanha o estado real da coleta."
+    }
+    if ($exportFunction.Extent.Text -notmatch 'if\s*\(-not\s+\$script:LastRefreshComplete\)') {
+        throw "A função permite exportar uma coleta parcial ou desatualizada."
+    }
+}
+
+Invoke-Test "Etapas registram conclusão, falha e cancelamento separadamente" {
+    $stage = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Invoke-RefreshStage"
+    }, $true)
+    if ($null -eq $stage) { throw "Função de etapa de coleta não encontrada." }
+    foreach ($state in @("Em andamento","Concluída","Falhou","Cancelada")) {
+        if (-not $stage.Extent.Text.Contains($state)) { throw "Estado de etapa ausente: $state" }
+    }
+}
+
+Invoke-Test "Botão Gerar pacote chama a rotina de exportação" {
+    if ($sourceText -notmatch '\$exportPackage\.Text\s*=\s*"Gerar pacote"' -or
+        $sourceText -notmatch '\$exportPackage\.Add_Click\(\{\s*Export-DiagnosticPackage\s*\}\)') {
+        throw "O botão de geração do pacote não está ligado à rotina."
     }
 }
 
