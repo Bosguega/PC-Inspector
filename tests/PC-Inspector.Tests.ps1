@@ -331,7 +331,7 @@ Invoke-Test "Chave de cache muda quando data de modificação muda" {
 }
 Invoke-Test "Caches de assinatura usam caminho e metadados do arquivo" {
     $source = Get-Content -LiteralPath $sourcePath -Raw
-    if ($source -match '\$script:(?:SignatureCache|StartupSignatureCache|PublisherCache)(?:\.ContainsKey\(|\[)(?:\$path|\$Executable|\$executable|\$targetPath|\$driverPath|\$Path)') {
+    if ($source -match '\$script:(?:SignatureCache|StartupSignatureCache|PublisherCache)(?:\.ContainsKey\(|\[)(?:\$path|\$Executable|\$executable|\$targetPath|\$driverPath|\$Path)(?![A-Za-z0-9_])') {
         throw "Foi encontrado acesso ao cache usando somente o caminho."
     }
     if ($source -notmatch 'Get-FileCacheKey\s+-Path\s+\$driverPath') {
