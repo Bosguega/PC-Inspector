@@ -377,7 +377,7 @@ Invoke-Test "Avaliação de inicialização expõe fabricante e signatário em c
     if ($null -eq $startup) { throw "Get-StartupFileAssessment não encontrada." }
     $body = $startup.Extent.Text
     if ($body -notmatch 'Fabricante=\$manufacturer;Signatário=\$signer' -or
-        $body -notmatch '\$signer\s*=\s*Get-ExecutablePublisher\s+-Path\s+\$Executable') {
+        $body -notmatch '\$signer\s*=\s*Get-ExecutablePublisher\s+-Path\s+\$Executable\s+-CacheKey\s+\$executableCacheKey') {
         throw "Fabricante e signatário não são expostos separadamente na avaliação de inicialização."
     }
 }
