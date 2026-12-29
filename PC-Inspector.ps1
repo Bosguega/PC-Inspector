@@ -2314,7 +2314,10 @@ function Mask-UserProfilePath {
 }
 
 function Protect-ExportValue {
-    param([AllowNull()][string]$Value)
+    param(
+        [AllowNull()][string]$Value,
+        [string]$FieldName = ""
+    )
     if ([string]::IsNullOrEmpty($Value)) { return $Value }
 
     $protected = Mask-UserProfilePath -Value $Value
@@ -2330,12 +2333,16 @@ function Protect-ExportValue {
         $protected = [regex]::Replace($protected, $pattern, '%USERNAME%')
     }
 
-    $ipv4Pattern = '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])'
-    $protected = [regex]::Replace($protected, $ipv4Pattern, [System.Text.RegularExpressions.MatchEvaluator]{
-        param($match)
-        $masked = Mask-NetworkEndpoint -Endpoint ($match.Value + ':0')
-        return $masked.Split(':')[0]
-    })
+    # Numeric driver versions such as 2.3.4.5 are not network addresses.
+    # Column context is available for CSV exports and is preserved for JSON fields.
+    if ($FieldName -notmatch '(?i)vers[aã]o|version') {
+        $ipv4Pattern = '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])'
+        $protected = [regex]::Replace($protected, $ipv4Pattern, [System.Text.RegularExpressions.MatchEvaluator]{
+            param($match)
+            $masked = Mask-NetworkEndpoint -Endpoint ($match.Value + ':0')
+            return $masked.Split(':')[0]
+        })
+    }
 
     $ipv6EndpointPattern = '\[[0-9a-fA-F:]+(?:%[a-zA-Z0-9_.-]+)?\]:\d+'
     $protected = [regex]::Replace($protected, $ipv6EndpointPattern, [System.Text.RegularExpressions.MatchEvaluator]{
@@ -2344,6 +2351,49 @@ function Protect-ExportValue {
     })
 
     return $protected
+}
+
+function Protect-ExportObject {
+    param(
+        [AllowNull()]$InputObject,
+        [string]$PropertyName = ""
+    )
+
+    if ($null -eq $InputObject) { return $null }
+
+    if ($InputObject -is [string]) {
+        return Protect-ExportValue -Value $InputObject -FieldName $PropertyName
+    }
+
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        $protectedMap = [ordered]@{}
+        foreach ($key in $InputObject.Keys) {
+            $name = [string]$key
+            $protectedMap[$name] = Protect-ExportObject -InputObject $InputObject[$key] -PropertyName $name
+        }
+        return $protectedMap
+    }
+
+    if ($InputObject -is [System.Collections.IEnumerable] -and
+        $InputObject -isnot [string]) {
+        $protectedItems = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $InputObject) {
+            $protectedItems.Add((Protect-ExportObject -InputObject $item -PropertyName $PropertyName))
+        }
+        return ,$protectedItems.ToArray()
+    }
+
+    if ($InputObject -is [pscustomobject]) {
+        $protectedProperties = [ordered]@{}
+        foreach ($property in $InputObject.PSObject.Properties) {
+            if ($property.MemberType -in @("NoteProperty","Property","AliasProperty","ScriptProperty")) {
+                $protectedProperties[$property.Name] = Protect-ExportObject -InputObject $property.Value -PropertyName $property.Name
+            }
+        }
+        return [pscustomobject]$protectedProperties
+    }
+
+    return $InputObject
 }
 
 
@@ -2386,7 +2436,7 @@ function Write-ExportCsv {
         foreach ($column in $Table.Columns) {
             $value = [string]$row[$column]
             if ($MaskSensitiveData) {
-                $value = Protect-ExportValue -Value $value
+                $value = Protect-ExportValue -Value $value -FieldName ([string]$column.ColumnName)
             }
             $value = ConvertTo-SafeCsvValue -Value $value
             $fields.Add((ConvertTo-CsvField -Value $value))
@@ -2585,8 +2635,10 @@ function Export-DiagnosticPackage {
                 arquivos_csv = @($tableMap.Keys)
                 arquivos = @($fileDetails.ToArray())
             }
+            if ($mode.Mask) {
+                $metadata = Protect-ExportObject -InputObject $metadata
+            }
             $metadataText = $metadata | ConvertTo-Json -Depth 6
-            if ($mode.Mask) { $metadataText = Protect-ExportValue -Value $metadataText }
             [System.IO.File]::WriteAllText((Join-Path $mode.Directory "metadados.json"), $metadataText, $encoding)
         }
 
