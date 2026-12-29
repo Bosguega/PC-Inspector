@@ -159,41 +159,44 @@ function Get-LolbinUsageAssessment {
     $hasEncodedCommand = $text -match '(?i)(?:^|\s)-(?:enc|encodedcommand)(?:\s|:|$)'
     $hasDynamicExecution = $text -match '(?i)\b(?:iex|invoke-expression|downloadstring|downloadfile|frombase64string|start-bitstransfer|invoke-webrequest|webclient)\b'
     $hasInlineScript = $text -match '(?i)(?:javascript:|vbscript:|scrobj\.dll)'
-    $hasScriptFile = $text -match '(?i)(?:^|[\s""''])[^\s""'']+\.(?:ps1|psm1|vbs|vbe|js|jse|hta|sct|wsf)(?:\s|$)'
+    $hasScriptFile = $text -match '(?i)(?:^|[\s""''])[^\s""'']+\.(?:ps1|psm1|vbs|vbe|js|jse|hta|sct|wsf)["']?(?:\s|$)'
     $observations = [System.Collections.Generic.List[string]]::new()
+    $contextRequired = $false
 
     switch ($name) {
         { $_ -in @("powershell.exe", "pwsh.exe") } {
-            if ($hasEncodedCommand) { $observations.Add("Comando PowerShell codificado; conteúdo não foi executado nem decodificado") }
-            if ($hasRemoteReference) { $observations.Add("Referência a conteúdo remoto nos argumentos") }
-            if ($hasDynamicExecution) { $observations.Add("Comando com padrão de carregamento ou execução dinâmica") }
+            if ($hasEncodedCommand) { $observations.Add("Comando PowerShell codificado; conteúdo não foi executado nem decodificado"); $contextRequired = $true }
+            if ($hasRemoteReference) { $observations.Add("Referência a conteúdo remoto nos argumentos"); $contextRequired = $true }
+            if ($hasDynamicExecution) { $observations.Add("Comando com padrão de carregamento ou execução dinâmica"); $contextRequired = $true }
             if ($hasScriptFile) { $observations.Add("Arquivo de script informado nos argumentos") }
         }
         { $_ -in @("wscript.exe", "cscript.exe") } {
-            if ($hasRemoteReference) { $observations.Add("Referência remota nos argumentos do host de scripts") }
+            if ($hasRemoteReference) { $observations.Add("Referência remota nos argumentos do host de scripts"); $contextRequired = $true }
             if ($hasScriptFile) { $observations.Add("Arquivo de script informado ao host") }
         }
         "mshta.exe" {
-            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Conteúdo remoto ou script inline informado ao MSHTA") }
+            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Conteúdo remoto ou script inline informado ao MSHTA"); $contextRequired = $true }
             elseif ($text -match '(?i)\.hta(?:\s|$)') { $observations.Add("Arquivo HTA informado ao MSHTA") }
         }
         "rundll32.exe" {
-            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Referência remota ou script inline nos argumentos do Rundll32") }
-            elseif ($text -match '(?i)\.dll\s*,') { $observations.Add("DLL e ponto de entrada informados") }
+            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Referência remota ou script inline nos argumentos do Rundll32"); $contextRequired = $true }
+            elseif ($text -match '(?i)\.dll\s*,') { $observations.Add("DLL e ponto de entrada informados ao Rundll32") }
         }
         "regsvr32.exe" {
-            if ($hasRemoteReference -or $text -match '(?i)/i\s*:') { $observations.Add("Parâmetro de instalação/registro de componente informado") }
+            if ($hasRemoteReference -or $text -match '(?i)/i\s*:') { $observations.Add("Parâmetro de instalação/registro de componente informado"); $contextRequired = $true }
         }
         "certutil.exe" {
-            if ($hasRemoteReference -or $text -match '(?i)-(?:urlcache|decode|decodehex)\b') { $observations.Add("Parâmetro de transferência ou conversão de certificado/arquivo informado") }
+            if ($hasRemoteReference -or $text -match '(?i)-(?:urlcache|decode|decodehex)\b') { $observations.Add("Parâmetro de transferência ou conversão de certificado/arquivo informado"); $contextRequired = $true }
         }
         "bitsadmin.exe" {
-            if ($hasRemoteReference -or $text -match '(?i)/(?:transfer|addfile|addfilewithcredentials)\b') { $observations.Add("Parâmetro de transferência BITS informado") }
+            if ($hasRemoteReference -or $text -match '(?i)/(?:transfer|addfile|addfilewithcredentials)\b') { $observations.Add("Parâmetro de transferência BITS informado"); $contextRequired = $true }
         }
     }
 
     if ($observations.Count -gt 0) {
-        return "Requer contexto: " + (($observations | Select-Object -Unique) -join "; ")
+        $description = (($observations | Select-Object -Unique) -join "; ")
+        if ($contextRequired) { return "Requer contexto: $description" }
+        return "Uso identificado: $description"
     }
     return "Utilitário de uso dual; nenhum padrão específico detectado nos argumentos."
 }
