@@ -2293,6 +2293,215 @@ function Mask-UserProfilePath {
     return [regex]::Replace($Value, $pattern, '%USERPROFILE%', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
 }
 
+function Protect-ExportValue {
+    param([AllowNull()][string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+    $protected = Mask-UserProfilePath -Value $Value
+    $computerName = [string]$env:COMPUTERNAME
+    if (-not [string]::IsNullOrWhiteSpace($computerName)) {
+        $pattern = '(?i)(?<![A-Za-z0-9._-])' + [regex]::Escape($computerName) + '(?![A-Za-z0-9._-])'
+        $protected = [regex]::Replace($protected, $pattern, '%COMPUTERNAME%')
+    }
+    $userName = [string]$env:USERNAME
+    if (-not [string]::IsNullOrWhiteSpace($userName)) {
+        $pattern = '(?i)(?<![A-Za-z0-9._-])' + [regex]::Escape($userName) + '(?![A-Za-z0-9._-])'
+        $protected = [regex]::Replace($protected, $pattern, '%USERNAME%')
+    }
+    $ipv4Pattern = '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])'
+    $protected = [regex]::Replace($protected, $ipv4Pattern, [System.Text.RegularExpressions.MatchEvaluator]{
+        param($match)
+        return ((Mask-NetworkEndpoint -Endpoint ($match.Value + ':0')) -replace ':0
+    param([bool]$MaskNetworkAddresses = $false)
+    try {
+        $tab = $tabs.SelectedTab
+        $builder = [System.Text.StringBuilder]::new()
+        [void]$builder.AppendLine("PC Inspector — $($tab.Text)")
+        [void]$builder.AppendLine("Copiado em: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')")
+        [void]$builder.AppendLine()
+
+        if ($tab -eq $tabOverview) {
+            [void]$builder.AppendLine($machineLabel.Text)
+            [void]$builder.AppendLine($summaryLabel.Text)
+            [void]$builder.AppendLine()
+            [void]$builder.AppendLine("Pontos que merecem atenção:")
+            [void]$builder.AppendLine($alerts.Text)
+        } else {
+            $grid = switch ($tab) {
+                { $_ -eq $tabNetwork } { $gridNetwork; break }
+                { $_ -eq $tabProcesses } { $gridProcesses; break }
+                { $_ -eq $tabUsers } { $gridUsers; break }
+                { $_ -eq $tabStartup } { $gridStartup; break }
+                { $_ -eq $tabProtection } { $gridProtection; break }
+                { $_ -eq $tabServices } { $gridServices; break }
+                { $_ -eq $tabDrivers } { $gridDrivers; break }
+            }
+
+            if ($null -eq $grid -or $grid.Columns.Count -eq 0) {
+                [void]$builder.AppendLine("Nenhum dado disponível nesta aba. Clique em Atualizar tudo.")
+            } else {
+                $headers = @($grid.Columns | ForEach-Object { $_.HeaderText })
+                [void]$builder.AppendLine(($headers -join "`t"))
+                foreach ($row in $grid.Rows) {
+                    if (-not $row.IsNewRow) {
+                        $values = @($row.Cells | ForEach-Object {
+                            $value = ([string]$_.Value) -replace '[\r\n\t]', ' '
+                            $header = [string]$grid.Columns[$_.ColumnIndex].HeaderText
+                            if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
+                                if ($header -match '^Endereço (local|remoto)$') {
+                                    $value = Mask-NetworkEndpoint -Endpoint $value
+                                }
+                                $value = Mask-UserProfilePath -Value $value
+                            }
+                            $value
+                        })
+                        [void]$builder.AppendLine(($values -join ([string][char]9)))
+                    }
+                }
+            }
+        }
+
+        if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) {
+            [void]$builder.Insert(0, ("PRIVACIDADE | Endereços IP e caminhos pessoais mascarados para compartilhamento; portas e demais dados foram preservados." + [Environment]::NewLine))
+        }
+        [System.Windows.Forms.Clipboard]::SetText($builder.ToString())
+        $copyMode = if ($MaskNetworkAddresses -and $tab -eq $tabNetwork) { " com censura de IPs e caminhos pessoais" } else { " sem censura adicional" }
+        $statusLabel.Text = "Aba '$($tab.Text)' copiada$copyMode. Você já pode colar no chat."
+    } catch {
+        $statusLabel.Text = "Não foi possível copiar a aba: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro ao copiar","OK","Warning") | Out-Null
+    }
+}
+
+function Invoke-RefreshStage {
+    param([string]$Name, [int]$Index, [int]$Total, $Grid, [scriptblock]$Collector)
+
+    $script:RefreshStageLabel = "Etapa $Index/$Total — $Name"
+    $script:RefreshItemCount = 0
+    $statusLabel.Text = "$($script:RefreshStageLabel): iniciando..."
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($script:CancelRefresh) { return $false }
+
+    try {
+        $data = @(& $Collector)
+        if ($script:CancelRefresh) { return $false }
+        Set-GridData $Grid $data
+        $statusLabel.Text = "Etapa $Index/$Total concluída — $($Name): $($data.Count) registro(s)."
+        [System.Windows.Forms.Application]::DoEvents()
+        return $true
+    } catch {
+        $script:RefreshFailures.Add("$($Name): $($_.Exception.Message)")
+        $statusLabel.Text = "Falha na etapa $Name. Mantendo os dados anteriores e continuando..."
+        [System.Windows.Forms.Application]::DoEvents()
+        return $true
+    }
+}
+
+function Refresh-All {
+    if ($script:IsRefreshing) { return }
+    $script:IsRefreshing = $true
+    $script:CancelRefresh = $false
+    $script:ProcessSnapshot = $null
+    $script:ServiceSnapshot = $null
+    $script:RefreshItemCount = 0
+    $script:RefreshFailures = [System.Collections.Generic.List[string]]::new()
+    $form.UseWaitCursor = $true
+    $refreshAll.Enabled = $false
+    $adminButton.Enabled = $false
+    $copyTab.Enabled = $false
+    $script:cancelRefreshButton.Enabled = $true
+    try {
+        $stages = @(
+            [pscustomobject]@{ Name="Rede"; Grid=$gridNetwork; Collector={ Get-NetworkInventory } }
+            [pscustomobject]@{ Name="Processos"; Grid=$gridProcesses; Collector={ Get-ProcessInventory } }
+            [pscustomobject]@{ Name="Usuários"; Grid=$gridUsers; Collector={ Get-UserInventory } }
+            [pscustomobject]@{ Name="Inicialização"; Grid=$gridStartup; Collector={ Get-StartupInventory } }
+            [pscustomobject]@{ Name="Serviços"; Grid=$gridServices; Collector={ Get-ServiceInventory } }
+            [pscustomobject]@{ Name="Drivers"; Grid=$gridDrivers; Collector={ Get-DriverInventory } }
+            [pscustomobject]@{ Name="Proteção"; Grid=$gridProtection; Collector={
+                $protection = Get-ProtectionSnapshot
+                @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
+            } }
+        )
+
+        for ($i = 0; $i -lt $stages.Count; $i++) {
+            if ($script:CancelRefresh) { break }
+            $stage = $stages[$i]
+            $completed = Invoke-RefreshStage -Name $stage.Name -Index ($i + 1) -Total $stages.Count -Grid $stage.Grid -Collector $stage.Collector
+            if (-not $completed) { break }
+        }
+
+        if (-not $script:CancelRefresh) {
+            $statusLabel.Text = "Etapa final — Atualizando visão geral..."
+            [System.Windows.Forms.Application]::DoEvents()
+            try { Update-Overview } catch { $script:RefreshFailures.Add("Visão geral: $($_.Exception.Message)") }
+            $script:LastRefresh = Get-Date
+        }
+
+        if ($script:CancelRefresh) {
+            $statusLabel.Text = "Coleta cancelada. Etapas concluídas foram preservadas; a etapa interrompida manteve os dados anteriores."
+        } elseif ($script:RefreshFailures.Count -gt 0) {
+            $failedStages = @($script:RefreshFailures | ForEach-Object { ($_ -split ':', 2)[0] }) -join ', '
+            $statusLabel.Text = "Coleta finalizada com falha(s) em: $failedStages. Consulte novamente ou tente outra coleta."
+        } else {
+            $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Todas as etapas concluídas."
+        }
+    } finally {
+        $form.UseWaitCursor = $false
+        $refreshAll.Enabled = $true
+        $adminButton.Enabled = $true
+        $copyTab.Enabled = $true
+        $script:cancelRefreshButton.Enabled = $false
+        $script:IsRefreshing = $false
+        $script:CancelRefresh = $false
+    }
+}
+
+$script:cancelRefreshButton.Add_Click({
+    if ($script:IsRefreshing) {
+        $script:CancelRefresh = $true
+        $statusLabel.Text = "Cancelamento solicitado. A coleta será interrompida no próximo ponto seguro..."
+    }
+})
+$copyTab.Add_Click({
+    if ($tabs.SelectedTab -eq $tabNetwork) {
+        $script:NetworkCopyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+        $maskedItem = $script:NetworkCopyMenu.Items.Add("Copiar com censura (recomendado)")
+        $plainItem = $script:NetworkCopyMenu.Items.Add("Copiar sem censura")
+        $maskedItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $true })
+        $plainItem.Add_Click({ Copy-CurrentTab -MaskNetworkAddresses $false })
+        $script:NetworkCopyMenu.Show($copyTab, [System.Drawing.Point]::new(0, $copyTab.Height))
+    } else {
+        Copy-CurrentTab
+    }
+})
+$adminButton.Add_Click({
+    if (Test-IsAdministrator) {
+        $statusLabel.Text = "O PC Inspector já está sendo executado como administrador."
+        return
+    }
+    try {
+        $hostExe = (Get-Process -Id $PID -ErrorAction Stop).Path
+        $scriptPath = $PSCommandPath
+        if (-not $hostExe -or -not $scriptPath) { throw "Não foi possível localizar o PowerShell ou o arquivo do programa." }
+        $arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "' + $scriptPath + '"'
+        Start-Process -FilePath $hostExe -ArgumentList $arguments -Verb RunAs -ErrorAction Stop
+        $statusLabel.Text = "Solicitação de nova janela com privilégios de administrador enviada."
+    } catch {
+        $statusLabel.Text = "A elevação não foi iniciada: $($_.Exception.Message)"
+    }
+})
+$refreshAll.Add_Click({ Refresh-All })
+$form.Add_Shown({ Refresh-All })
+[void]$form.ShowDialog()
+,'')
+    })
+    $ipv6Pattern = '\[[0-9a-fA-F:]+\]:\d+'
+    $protected = [regex]::Replace($protected, $ipv6Pattern, [System.Text.RegularExpressions.MatchEvaluator]{
+        param($match)
+        return (Mask-NetworkEndpoint -Endpoint $match.Value)
+    })
+    return $protected
+}
 function Copy-CurrentTab {
     param([bool]$MaskNetworkAddresses = $false)
     try {
