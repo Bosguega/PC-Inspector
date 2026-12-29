@@ -67,6 +67,7 @@ $functionsToLoad = @(
     "Get-ProcessContext",
     "Get-NetworkAddressScope",
     "Mask-NetworkEndpoint",
+    "Mask-UserProfilePath",
     "Protect-ExportValue",
     "ConvertFrom-PnpDeviceState",
     "Get-FileCacheKey",
