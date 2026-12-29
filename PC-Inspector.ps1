@@ -232,7 +232,8 @@ function Get-ProcessInventory {
             $signature = $script:SignatureCache[(Get-FileCacheKey -Path $path)]
         }
         $context = Get-ProcessContext -Name $p.Name -ProcessId $p.ProcessId -Path $path
-        $usageObserved = Get-LolbinUsageAssessment -Executable $path -Arguments ([string]$p.CommandLine)
+        $usageExecutable = if ($path) { $path } else { [string]$p.Name }
+        $usageObserved = Get-LolbinUsageAssessment -Executable $usageExecutable -Arguments ([string]$p.CommandLine)
 
         [pscustomobject]@{
             Processo = $p.Name
