@@ -599,6 +599,27 @@ Invoke-Test "Rede avalia assinatura uma vez por caminho entre endpoints TCP e UD
     }
 }
 
+Invoke-Test "Cache de signatário calcula metadados do arquivo uma vez por consulta" {
+    $publisher = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-ExecutablePublisher"
+    }, $true)
+    $startup = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-StartupFileAssessment"
+    }, $true)
+    if ($null -eq $publisher -or $null -eq $startup) { throw "Funções de cache não encontradas." }
+    if (([regex]::Matches($publisher.Extent.Text, 'Get-FileCacheKey')).Count -ne 1) {
+        throw "Get-ExecutablePublisher recalcula a chave de metadados."
+    }
+    if (([regex]::Matches($startup.Extent.Text, 'Get-FileCacheKey')).Count -ne 1 -or
+        $startup.Extent.Text -notmatch '\$executableCacheKey\s*=\s*Get-FileCacheKey\s+-Path\s+\$Executable') {
+        throw "A avaliação de inicialização não reutiliza a chave local do executável."
+    }
+}
+
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
