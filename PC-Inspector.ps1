@@ -79,14 +79,15 @@ function Get-AuthenticodeSignerName {
 function Get-ExecutablePublisher {
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
-    if ($script:PublisherCache.ContainsKey((Get-FileCacheKey -Path $Path))) { return [string]$script:PublisherCache[(Get-FileCacheKey -Path $Path)] }
+    $cacheKey = Get-FileCacheKey -Path $Path
+    if ($script:PublisherCache.ContainsKey($cacheKey)) { return [string]$script:PublisherCache[$cacheKey] }
 
     $signer = ""
     try {
         $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
         $signer = Get-AuthenticodeSignerName -Signature $signature
     } catch { }
-    $script:PublisherCache[(Get-FileCacheKey -Path $Path)] = $signer
+    $script:PublisherCache[$cacheKey] = $signer
     return $signer
 }
 
@@ -629,13 +630,14 @@ function Get-StartupFileAssessment {
     $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
     if ($Executable -and (Test-Path -LiteralPath $Executable -PathType Leaf)) {
         $exists = $true
+        $executableCacheKey = Get-FileCacheKey -Path $Executable
         try {
             $file = Get-Item -LiteralPath $Executable -ErrorAction Stop
             if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
         } catch { }
-        if (-not $script:StartupSignatureCache.ContainsKey((Get-FileCacheKey -Path $Executable))) {
-            if ($script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $Executable))) {
-                $script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)] = [pscustomobject]@{Status=[string]$script:SignatureCache[(Get-FileCacheKey -Path $Executable)];Publisher=""}
+        if (-not $script:StartupSignatureCache.ContainsKey($executableCacheKey)) {
+            if ($script:SignatureCache.ContainsKey($executableCacheKey)) {
+                $script:StartupSignatureCache[$executableCacheKey] = [pscustomobject]@{Status=[string]$script:SignatureCache[$executableCacheKey];Publisher=""}
             } else {
                 try {
                     $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
@@ -643,18 +645,18 @@ function Get-StartupFileAssessment {
                     if ($sig.Status -eq "Valid" -and $sig.SignerCertificate) {
                         $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
                     }
-                    $script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)] = [pscustomobject]@{
+                    $script:StartupSignatureCache[$executableCacheKey] = [pscustomobject]@{
                         Status = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
                         Publisher = $publisher
                     }
-                    $script:PublisherCache[(Get-FileCacheKey -Path $Executable)] = [string]$publisher
+                    $script:PublisherCache[$executableCacheKey] = [string]$publisher
                 } catch {
-                    $script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)] = [pscustomobject]@{Status="Não verificada";Publisher=""}
-                    $script:PublisherCache[(Get-FileCacheKey -Path $Executable)] = ""
+                    $script:StartupSignatureCache[$executableCacheKey] = [pscustomobject]@{Status="Não verificada";Publisher=""}
+                    $script:PublisherCache[$executableCacheKey] = ""
                 }
             }
         }
-        $signature = [string]$script:StartupSignatureCache[(Get-FileCacheKey -Path $Executable)].Status
+        $signature = [string]$script:StartupSignatureCache[$executableCacheKey].Status
         $signer = Get-ExecutablePublisher -Path $Executable
         if ($signature -eq "Não assinado") {
             $context += "; arquivo sem assinatura digital"
