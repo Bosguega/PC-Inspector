@@ -202,8 +202,38 @@ function Get-LolbinUsageAssessment {
     return "Utilitário de uso dual; nenhum padrão específico detectado nos argumentos."
 }
 
+function Get-ProcessSnapshot {
+    if ($null -ne $script:ProcessSnapshot) { return $script:ProcessSnapshot }
+
+    try {
+        $script:ProcessSnapshot = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+            [pscustomobject]@{
+                Name = [string]$_.Name
+                ProcessId = [int]$_.ProcessId
+                ExecutablePath = [string]$_.ExecutablePath
+                CommandLine = [string]$_.CommandLine
+                WorkingSetSize = [long]$_.WorkingSetSize
+            }
+        })
+    } catch {
+        # Preserve the network inventory's previous Get-Process fallback.
+        # CommandLine is unavailable from this fallback source.
+        $script:ProcessSnapshot = @(Get-Process -ErrorAction Stop | ForEach-Object {
+            [pscustomobject]@{
+                Name = [string]$_.ProcessName
+                ProcessId = [int]$_.Id
+                ExecutablePath = ""
+                CommandLine = ""
+                WorkingSetSize = [long]$_.WorkingSet64
+            }
+        })
+    }
+
+    return $script:ProcessSnapshot
+}
+
 function Get-ProcessInventory {
-    $items = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+    $items = @(Get-ProcessSnapshot | ForEach-Object {
         if (-not (Update-RefreshHeartbeat -Stage "Processos")) { return }
         $p = $_
         $path = [string]$p.ExecutablePath
@@ -368,14 +398,11 @@ function Get-NetworkInventory {
     $processInfo = @{}
     # Cache signature results locally: many endpoints can share one executable.
     $signatureByPath = @{}
-    try {
-        Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
-            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
-            $processInfo[[int]$_.ProcessId] = [pscustomobject]@{Name=[string]$_.Name;Path=[string]$_.ExecutablePath}
-        }
-    } catch {
-        Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
-            $processInfo[[int]$_.Id] = [pscustomobject]@{Name=[string]$_.ProcessName;Path=""}
+    foreach ($process in @(Get-ProcessSnapshot)) {
+        if (-not (Update-RefreshHeartbeat -Stage "Rede")) { break }
+        $processInfo[[int]$process.ProcessId] = [pscustomobject]@{
+            Name = [string]$process.Name
+            Path = [string]$process.ExecutablePath
         }
     }
 
@@ -2340,6 +2367,7 @@ function Refresh-All {
     if ($script:IsRefreshing) { return }
     $script:IsRefreshing = $true
     $script:CancelRefresh = $false
+    $script:ProcessSnapshot = $null
     $script:RefreshItemCount = 0
     $script:RefreshFailures = [System.Collections.Generic.List[string]]::new()
     $form.UseWaitCursor = $true
