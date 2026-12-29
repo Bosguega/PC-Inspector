@@ -641,8 +641,9 @@ Invoke-Test "Cache de signatário calcula metadados do arquivo uma vez por consu
         throw "Get-ExecutablePublisher recalcula a chave de metadados."
     }
     if ($startup.Extent.Text -notmatch '\$executableCacheKey\s*=\s*Get-FileCacheKeyFromItem\s+-File\s+\$file' -or
-        $startup.Extent.Text -match 'Get-FileCacheKey\s+-Path') {
-        throw "A avaliação de inicialização não reutiliza os metadados do arquivo já obtido."
+        $startup.Extent.Text -match 'Get-FileCacheKey\s+-Path' -or
+        $startup.Extent.Text -notmatch 'Get-ExecutablePublisher\s+-Path\s+\$Executable\s+-CacheKey\s+\$executableCacheKey') {
+        throw "A avaliação de inicialização não reutiliza os metadados e a chave do arquivo já obtido."
     }
 }
 
