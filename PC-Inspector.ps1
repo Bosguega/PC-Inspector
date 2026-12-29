@@ -551,14 +551,18 @@ function Mask-NetworkEndpoint {
         return ("{0}.{1}.*.*{2}" -f $parts[0],$parts[1],$port)
     }
     if ($Endpoint -match '^\[(.+)\]:(\d+)$') {
-        $address = $Matches[1]; $port = $Matches[2]
+        $address = $Matches[1]; $port = $Matches[2]; $zone = ""
+        if ($address -match '^(?<base>[^%]+)%[^%]+$') {
+            $address = $Matches.base
+            $zone = "%*"
+        }
         if ($address -eq "::" -or $address -eq "::1") { return $Endpoint }
         try {
             $ip = [System.Net.IPAddress]::Parse($address)
             if ($ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
                 $bytes = $ip.GetAddressBytes(); $prefix = @()
                 for ($i = 0; $i -lt 8; $i += 2) { $prefix += ("{0:x2}{1:x2}" -f $bytes[$i],$bytes[$i+1]) }
-                return ("[{0}:****:****:****:****]:{1}" -f ($prefix -join ':'),$port)
+                return ("[{0}:****:****:****:****{1}]:{2}" -f ($prefix -join ':'),$zone,$port)
             }
         } catch { }
     }
@@ -2317,7 +2321,7 @@ function Protect-ExportValue {
         return $masked.Split(':')[0]
     })
 
-    $ipv6EndpointPattern = '\[[0-9a-fA-F:]+\]:\d+'
+    $ipv6EndpointPattern = '\[[0-9a-fA-F:]+(?:%[a-zA-Z0-9_.-]+)?\]:\d+'
     $protected = [regex]::Replace($protected, $ipv6EndpointPattern, [System.Text.RegularExpressions.MatchEvaluator]{
         param($match)
         return (Mask-NetworkEndpoint -Endpoint $match.Value)
