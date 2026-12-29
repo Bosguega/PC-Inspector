@@ -888,6 +888,12 @@ Invoke-Test "Pacote completo define as oito abas e as duas modalidades de saída
         $body -notmatch 'resumo\.txt' -or $body -notmatch 'metadados\.json') {
         throw "As duas modalidades ou seus arquivos de contexto estão incompletos."
     }
+    if ($body -notmatch 'Get-FileHash.*SHA256' -or $body -notmatch 'sha256\s*=') {
+        throw "O pacote não registra a integridade SHA-256 dos CSVs."
+    }
+    if ($body -notmatch 'branch_origem' -or $body -notmatch 'commit_origem' -or $body -notmatch 'arvore_de_trabalho') {
+        throw "Os metadados não identificam a origem do código e o estado local."
+    }
 }
 
 Invoke-Test "Pacote só é liberado após coleta completa e sem falhas" {
