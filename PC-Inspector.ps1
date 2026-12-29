@@ -33,6 +33,17 @@ function Get-ProcessContext {
     return "Origem não confirmada (caminho indisponível)"
 }
 
+function Get-FileCacheKeyFromItem {
+    param([System.IO.FileInfo]$File)
+
+    if (-not $File -or $File.PSIsContainer) {
+        return ("uncached:" + [guid]::NewGuid().ToString("N"))
+    }
+
+    $fullPath = [System.IO.Path]::GetFullPath([string]$File.FullName).ToUpperInvariant()
+    return ("{0}|{1}|{2}" -f $fullPath, [long]$File.Length, [long]$File.LastWriteTimeUtc.Ticks)
+}
+
 function Get-FileCacheKey {
     param([string]$Path)
 
@@ -42,12 +53,7 @@ function Get-FileCacheKey {
 
     try {
         $file = Get-Item -LiteralPath $Path -ErrorAction Stop
-        if (-not $file -or $file.PSIsContainer) {
-            return ("uncached:" + [guid]::NewGuid().ToString("N"))
-        }
-
-        $fullPath = [System.IO.Path]::GetFullPath([string]$file.FullName).ToUpperInvariant()
-        return ("{0}|{1}|{2}" -f $fullPath, [long]$file.Length, [long]$file.LastWriteTimeUtc.Ticks)
+        return (Get-FileCacheKeyFromItem -File $file)
     } catch {
         # A confirmed missing path gets a stable key; if the file appears later,
         # its real metadata produces a different key. Other metadata failures are never reused.
@@ -656,20 +662,22 @@ function Resolve-StartupExecutable {
 
 function Get-StartupFileAssessment {
     param([string]$Executable, [string]$EntryName, [string]$TaskPath = "", [string]$Arguments = "")
-    $exists = $false
+    $file = $null
+    if ($Executable) {
+        try {
+            $file = Get-Item -LiteralPath $Executable -ErrorAction Stop
+            if ($file.PSIsContainer) { $file = $null }
+        } catch { }
+    }
     $manufacturer = "Não identificado"
     $signer = ""
     $signature = "Não verificada"
     $context = Get-StartupLocationContext -Executable $Executable -TaskPath $TaskPath
     $usageObserved = Get-LolbinUsageAssessment -Executable $Executable -Arguments $Arguments
     $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
-    if ($Executable -and (Test-Path -LiteralPath $Executable -PathType Leaf)) {
-        $exists = $true
-        $executableCacheKey = Get-FileCacheKey -Path $Executable
-        try {
-            $file = Get-Item -LiteralPath $Executable -ErrorAction Stop
-            if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
-        } catch { }
+    if ($file) {
+        $executableCacheKey = Get-FileCacheKeyFromItem -File $file
+        if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
         if (-not $script:StartupSignatureCache.ContainsKey($executableCacheKey)) {
             if ($script:SignatureCache.ContainsKey($executableCacheKey)) {
                 $script:StartupSignatureCache[$executableCacheKey] = [pscustomobject]@{Status=[string]$script:SignatureCache[$executableCacheKey];Publisher=""}
