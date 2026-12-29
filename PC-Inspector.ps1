@@ -1370,27 +1370,35 @@ function Get-DriverInventory {
                     if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
                     if ($file.VersionInfo.FileVersion) { $version = [string]$file.VersionInfo.FileVersion }
                 } catch { }
-                if (-not $script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $driverPath))) {
+                $driverCacheKey = Get-FileCacheKey -Path $driverPath
+                if (-not $script:SignatureCache.ContainsKey($driverCacheKey)) {
                     try {
                         $sig = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
-                        $script:SignatureCache[(Get-FileCacheKey -Path $driverPath)] = if ($sig.Status -eq "Valid") {
+                        $script:SignatureCache[$driverCacheKey] = if ($sig.Status -eq "Valid") {
                             "Assinatura válida"
                         } elseif ($sig.Status -eq "NotSigned") {
                             "Não assinado"
                         } else {
                             "Assinatura: $($sig.Status)"
                         }
-                    } catch { $script:SignatureCache[(Get-FileCacheKey -Path $driverPath)] = "Não verificada" }
-                }
-                $signature = [string]$script:SignatureCache[(Get-FileCacheKey -Path $driverPath)]
-                try {
-                    $cert = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
-                    if ($cert.SignerCertificate) {
-                        $signer = [string]$cert.SignerCertificate.GetNameInfo(
-                            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false
-                        )
+                        $script:PublisherCache[$driverCacheKey] = Get-AuthenticodeSignerName -Signature $sig
+                    } catch {
+                        $script:SignatureCache[$driverCacheKey] = "Não verificada"
+                        $script:PublisherCache[$driverCacheKey] = ""
                     }
-                } catch { }
+                }
+                $signature = [string]$script:SignatureCache[$driverCacheKey]
+                if ($script:PublisherCache.ContainsKey($driverCacheKey)) {
+                    $signer = [string]$script:PublisherCache[$driverCacheKey]
+                } else {
+                    # An earlier stage may have cached only the signature status.
+                    # Resolve the signer once, then reuse it for this file metadata version.
+                    try {
+                        $signerSignature = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
+                        $signer = Get-AuthenticodeSignerName -Signature $signerSignature
+                    } catch { $signer = "" }
+                    $script:PublisherCache[$driverCacheKey] = $signer
+                }
                 if ($manufacturer -eq "Não identificado" -and $signer) { $manufacturer = $signer }
             } elseif ($driverPath) {
                 $signature = "Não avaliada: arquivo não localizado"
