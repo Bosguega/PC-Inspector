@@ -67,7 +67,8 @@ $functionsToLoad = @(
     "Mask-NetworkEndpoint",
     "ConvertFrom-PnpDeviceState",
     "Get-FileCacheKey",
-    "Get-AuthenticodeSignerName"
+    "Get-AuthenticodeSignerName",
+    "Get-LolbinUsageAssessment"
 )
 
 foreach ($functionName in $functionsToLoad) {
@@ -465,6 +466,86 @@ Invoke-Test "Propriedades PnP são consultadas em lote por dispositivo" {
     }
     if ($body -match 'foreach\s*\(\$propertyName\s+in\s+\$propertyNames\s*\)') {
         throw "Ainda existe uma consulta individual por propriedade."
+    }
+}
+# Fase 3: análise contextual de utilitários legítimos de uso dual
+Invoke-Test "Executável comum não é classificado como LOLBin" {
+    Assert-Equal "Unrelated executable" "—" (Get-LolbinUsageAssessment -Executable "C:\Windows\System32\notepad.exe" -Arguments "")
+}
+Invoke-Test "PowerShell sem padrão específico permanece neutro" {
+    $result = Get-LolbinUsageAssessment -Executable "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Arguments "-NoProfile"
+    if ($result -notmatch "nenhum padrão específico") { throw "PowerShell sem indicador foi tratado como uso suspeito: $result" }
+}
+Invoke-Test "PowerShell com comando codificado exige contexto sem afirmar malware" {
+    $result = Get-LolbinUsageAssessment -Executable "powershell.exe" -Arguments "-NoProfile -EncodedCommand SQBFAFgA"
+    if ($result -notmatch "Requer contexto" -or $result -notmatch "codificado" -or $result -match '(?i)malware|malicioso|ameaça') {
+        throw "Comando codificado não foi descrito de forma contextual e neutra: $result"
+    }
+}
+Invoke-Test "PowerShell com URL registra referência remota" {
+    $result = Get-LolbinUsageAssessment -Executable "pwsh.exe" -Arguments "-Command Invoke-WebRequest https://example.invalid/script.ps1"
+    if ($result -notmatch "Referência a conteúdo remoto") { throw "Referência remota não identificada: $result" }
+}
+Invoke-Test "MSHTA com script inline exige contexto" {
+    $result = Get-LolbinUsageAssessment -Executable "mshta.exe" -Arguments "javascript:alert(1)"
+    if ($result -notmatch "Requer contexto" -or $result -notmatch "script inline") { throw "Padrão inline do MSHTA não identificado: $result" }
+}
+Invoke-Test "Host de scripts informa arquivo sem presumir ameaça" {
+    $result = Get-LolbinUsageAssessment -Executable "wscript.exe" -Arguments '"C:\Scripts\rotina.vbs"'
+    if ($result -notmatch "Arquivo de script informado ao host" -or $result -match '(?i)malware|malicioso') {
+        throw "Arquivo de script não foi descrito de forma neutra: $result"
+    }
+}
+Invoke-Test "Certutil com URL registra padrão de transferência" {
+    $result = Get-LolbinUsageAssessment -Executable "certutil.exe" -Arguments "-urlcache -split -f https://example.invalid/file.bin"
+    if ($result -notmatch "Requer contexto" -or $result -notmatch "transferência") { throw "Padrão de transferência não identificado: $result" }
+}
+Invoke-Test "LOLBin sem argumentos disponíveis não é considerado suspeito" {
+    $result = Get-LolbinUsageAssessment -Executable "rundll32.exe" -Arguments ""
+    if ($result -notmatch "argumentos não disponíveis" -or $result -match '(?i)malware|malicioso|ameaça') {
+        throw "Ausência de argumentos foi tratada incorretamente: $result"
+    }
+}
+Invoke-Test "Inventário de processos analisa CommandLine sem expor a linha completa" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-ProcessInventory"
+    }, $true)
+    if ($null -eq $node) { throw "Get-ProcessInventory não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch '\$p\.CommandLine' -or
+        $body -notmatch 'Get-LolbinUsageAssessment\s+-Executable\s+\$usageExecutable' -or
+        $body -notmatch '"Uso observado"\s*=\s*\$usageObserved') {
+        throw "A coleta de processos não usa CommandLine para gerar a coluna de uso observado."
+    }
+    if ($body -match 'CommandLine\s*=') { throw "A linha de comando completa está sendo exposta no inventário." }
+}
+Invoke-Test "Avaliação de inicialização recebe argumentos e expõe uso observado" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-StartupFileAssessment"
+    }, $true)
+    if ($null -eq $node) { throw "Get-StartupFileAssessment não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch '\[string\]\$Arguments\s*=\s*""' -or
+        $body -notmatch 'Get-LolbinUsageAssessment\s+-Executable\s+\$Executable\s+-Arguments\s+\$Arguments' -or
+        $body -notmatch 'UsoObservado=\$usageObserved') {
+        throw "A avaliação de inicialização não integra a análise contextual."
+    }
+}
+Invoke-Test "Tarefas agendadas encaminham os argumentos da ação para análise" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-StartupInventory"
+    }, $true)
+    if ($null -eq $node) { throw "Get-StartupInventory não encontrada." }
+    $body = $node.Extent.Text
+    if ($body -notmatch 'Get-StartupFileAssessment\s+-Executable\s+\$resolved[^\r\n]*-Arguments\s+\$arguments' -or
+        $body -notmatch '"Uso observado"\s*=\s*\$usageObserved') {
+        throw "Os argumentos das tarefas agendadas não chegam à análise de uso."
     }
 }
 Write-Host ""
