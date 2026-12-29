@@ -159,7 +159,7 @@ function Get-LolbinUsageAssessment {
     $hasEncodedCommand = $text -match '(?i)(?:^|\s)-(?:enc|encodedcommand)(?:\s|:|$)'
     $hasDynamicExecution = $text -match '(?i)\b(?:iex|invoke-expression|downloadstring|downloadfile|frombase64string|start-bitstransfer|invoke-webrequest|webclient)\b'
     $hasInlineScript = $text -match '(?i)(?:javascript:|vbscript:|scrobj\.dll)'
-    $hasScriptFile = $text -match '(?i)(?:^|[\s""''])[^\s""'']+\.(?:ps1|psm1|vbs|vbe|js|jse|hta|sct|wsf)["']?(?:\s|$)'
+    $hasScriptFile = $text -match '(?i)\.(?:ps1|psm1|vbs|vbe|js|jse|hta|sct|wsf)(?:\s|$|")'
     $observations = [System.Collections.Generic.List[string]]::new()
     $contextRequired = $false
 
