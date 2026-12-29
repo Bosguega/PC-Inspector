@@ -2330,6 +2330,58 @@ function Protect-ExportValue {
     return $protected
 }
 
+
+function ConvertTo-SafeCsvValue {
+    param([AllowNull()][string]$Value)
+
+    if ($null -eq $Value -or $Value.Length -eq 0) { return $Value }
+
+    # Spreadsheet applications may interpret cells beginning with formula
+    # operators as executable formulas. Prefix an apostrophe in exported CSV only.
+    if ($Value -match '^[\s]*[=+\-@]') {
+        return ("'" + $Value)
+    }
+    return $Value
+}
+
+function ConvertTo-CsvField {
+    param([AllowNull()][string]$Value)
+
+    if ($null -eq $Value) { $Value = "" }
+    return ('"' + $Value.Replace('"', '""') + '"')
+}
+
+function Write-ExportCsv {
+    param(
+        [System.Data.DataTable]$Table,
+        [string]$Path,
+        [bool]$MaskSensitiveData = $false
+    )
+
+    if (-not $Table) { throw "A tabela de exportação não foi informada." }
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw "O caminho do CSV não foi informado." }
+
+    $builder = [System.Text.StringBuilder]::new()
+    $headers = @($Table.Columns | ForEach-Object { ConvertTo-CsvField -Value ([string]$_.ColumnName) })
+    [void]$builder.AppendLine(($headers -join ","))
+
+    foreach ($row in $Table.Rows) {
+        $fields = [System.Collections.Generic.List[string]]::new()
+        foreach ($column in $Table.Columns) {
+            $value = [string]$row[$column]
+            if ($MaskSensitiveData) {
+                $value = Protect-ExportValue -Value $value
+            }
+            $value = ConvertTo-SafeCsvValue -Value $value
+            $fields.Add((ConvertTo-CsvField -Value $value))
+        }
+        [void]$builder.AppendLine(($fields -join ","))
+    }
+
+    $encoding = [System.Text.UTF8Encoding]::new($true)
+    [System.IO.File]::WriteAllText($Path, $builder.ToString(), $encoding)
+}
+
 function Copy-CurrentTab {
     param([bool]$MaskSensitiveData = $false)
     try {
