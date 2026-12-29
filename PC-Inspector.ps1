@@ -11,6 +11,7 @@ $script:SignatureCache = @{}
 $script:PublisherCache = @{}
 $script:StartupSignatureCache = @{}
 $script:ProcessSnapshot = $null
+$script:ServiceSnapshot = $null
 $script:LastRefresh = $null
 
 function Test-IsAdministrator {
@@ -233,6 +234,12 @@ function Get-ProcessSnapshot {
     return $script:ProcessSnapshot
 }
 
+function Get-ServiceSnapshot {
+    if ($null -ne $script:ServiceSnapshot) { return $script:ServiceSnapshot }
+    $script:ServiceSnapshot = @(Get-CimInstance Win32_Service -ErrorAction Stop)
+    return $script:ServiceSnapshot
+}
+
 function Get-ProcessInventory {
     $items = @(Get-ProcessSnapshot | ForEach-Object {
         if (-not (Update-RefreshHeartbeat -Stage "Processos")) { return }
@@ -409,7 +416,7 @@ function Get-NetworkInventory {
 
     $serviceInfo = @{}
     try {
-        Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object {$_.ProcessId -gt 0} | ForEach-Object {
+        Get-ServiceSnapshot | Where-Object {$_.ProcessId -gt 0} | ForEach-Object {
             if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $id = [int]$_.ProcessId
             if (-not $serviceInfo.ContainsKey($id)) {$serviceInfo[$id] = [System.Collections.Generic.List[string]]::new()}
@@ -1198,7 +1205,7 @@ function Get-StartupInventory {
 function Get-ServiceInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
-        $services = @(Get-CimInstance Win32_Service -ErrorAction Stop)
+        $services = @(Get-ServiceSnapshot)
         foreach ($service in $services) {
             if (-not (Update-RefreshHeartbeat -Stage "Serviços")) { break }
             $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$($service.Name)"
@@ -2369,6 +2376,7 @@ function Refresh-All {
     $script:IsRefreshing = $true
     $script:CancelRefresh = $false
     $script:ProcessSnapshot = $null
+    $script:ServiceSnapshot = $null
     $script:RefreshItemCount = 0
     $script:RefreshFailures = [System.Collections.Generic.List[string]]::new()
     $form.UseWaitCursor = $true
