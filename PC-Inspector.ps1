@@ -10,6 +10,7 @@ $script:AppTitle = "PC Inspector"
 $script:SignatureCache = @{}
 $script:PublisherCache = @{}
 $script:StartupSignatureCache = @{}
+$script:ProcessSnapshot = $null
 $script:LastRefresh = $null
 
 function Test-IsAdministrator {
