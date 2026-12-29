@@ -1023,7 +1023,7 @@ function Get-StartupInventory {
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";"Uso observado"="";Detalhes=$_.Exception.Message})
     }
 
     if ($script:CancelRefresh) { return $rows }
@@ -1141,7 +1141,7 @@ function Get-StartupInventory {
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";"Uso observado"="";Detalhes=$_.Exception.Message})
     }
     return $rows
 }
