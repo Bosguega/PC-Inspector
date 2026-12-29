@@ -940,7 +940,7 @@ Invoke-Test "Botão Gerar pacote chama a rotina de exportação" {
 
 Invoke-Test "Pacotes locais são ignorados pelo Git por padrão" {
     $ignorePath = Join-Path $projectRoot ".gitignore"
-    if (-not (Test-Path -LiteralPath $ignorePath -PathType Leaf)) { throw "Arquivo .gitignore não encontrado." }
+    if (-not [System.IO.File]::Exists($ignorePath)) { throw "Arquivo .gitignore não encontrado." }
     $ignoreText = [System.IO.File]::ReadAllText($ignorePath)
     if ($ignoreText -notmatch '(?m)^coletas-locais/
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
