@@ -1,4 +1,4 @@
-﻿# PC Inspector - testes automatizados das funções puras
+﻿# PC Inspector - testes automatizados de funções auxiliares e exportação
 # Compatível com Windows PowerShell 5.1 e PowerShell 7.
 # Não inicia a interface, não consulta o sistema e não altera arquivos do Windows.
 
@@ -937,9 +937,28 @@ Invoke-Test "Botão Gerar pacote chama a rotina de exportação" {
     }
 }
 
+
+Invoke-Test "Pacotes locais são ignorados pelo Git por padrão" {
+    $ignorePath = Join-Path $projectRoot ".gitignore"
+    if (-not (Test-Path -LiteralPath $ignorePath -PathType Leaf)) { throw "Arquivo .gitignore não encontrado." }
+    $ignoreText = [System.IO.File]::ReadAllText($ignorePath)
+    if ($ignoreText -notmatch '(?m)^coletas-locais/
+Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
+Write-Host "O script principal foi analisado e funções auxiliares foram carregadas; nenhuma coleta do Windows foi executada. O teste de CSV usou e removeu um arquivo temporário."
+
+if ($script:Failed -gt 0) {
+    exit 1
+}
+
+exit 0
+) {
+        throw "A pasta de relatórios locais não está protegida contra commits acidentais."
+    }
+}
+
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
-Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
+Write-Host "O script principal foi analisado e funções auxiliares foram carregadas; nenhuma coleta do Windows foi executada. O teste de CSV usou e removeu um arquivo temporário."
 
 if ($script:Failed -gt 0) {
     exit 1
