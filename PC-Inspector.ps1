@@ -13,6 +13,8 @@ $script:StartupSignatureCache = @{}
 $script:ProcessSnapshot = $null
 $script:ServiceSnapshot = $null
 $script:LastRefresh = $null
+$script:LastRefreshComplete = $false
+$script:RefreshStageResults = [ordered]@{}
 
 function Test-IsAdministrator {
     try {
@@ -2051,7 +2053,7 @@ $header.Controls.Add($subheading)
 
 $headerActions = [System.Windows.Forms.FlowLayoutPanel]::new()
 $headerActions.Dock = "Right"
-$headerActions.Width = 535
+$headerActions.Width = 690
 $headerActions.Height = 82
 $headerActions.FlowDirection = "RightToLeft"
 $headerActions.WrapContents = $false
@@ -2098,6 +2100,20 @@ $copyTab.ForeColor = [System.Drawing.Color]::White
 $copyTab.FlatStyle = "Flat"
 $copyTab.FlatAppearance.BorderSize = 0
 [void]$headerActions.Controls.Add($copyTab)
+
+$exportPackage = [System.Windows.Forms.Button]::new()
+$exportPackage.Text = "Gerar pacote"
+$exportPackage.Size = [System.Drawing.Size]::new(132,34)
+$exportPackage.Margin = [System.Windows.Forms.Padding]::new(0,0,5,0)
+$exportPackage.BackColor = [System.Drawing.Color]::FromArgb(55,135,115)
+$exportPackage.ForeColor = [System.Drawing.Color]::White
+$exportPackage.FlatStyle = "Flat"
+$exportPackage.FlatAppearance.BorderSize = 0
+$exportPackage.Enabled = $false
+$script:exportPackageToolTip = [System.Windows.Forms.ToolTip]::new()
+$script:exportPackageToolTip.SetToolTip($exportPackage, "Gerar pacote completo de diagnóstico")
+[void]$headerActions.Controls.Add($exportPackage)
+
 [void]$header.Controls.Add($headerActions)
 $headerActions.BringToFront()
 
@@ -2382,6 +2398,214 @@ function Write-ExportCsv {
     [System.IO.File]::WriteAllText($Path, $builder.ToString(), $encoding)
 }
 
+
+function Get-ExportSourceMetadata {
+    $branch = "Não disponível"
+    $commit = "Não disponível"
+    $git = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($git -and $git.Source) {
+        try {
+            $branchValue = & $git.Source -C $PSScriptRoot rev-parse --abbrev-ref HEAD 2>$null
+            if ($LASTEXITCODE -eq 0 -and $branchValue) { $branch = [string]($branchValue | Select-Object -First 1) }
+        } catch { }
+        try {
+            $commitValue = & $git.Source -C $PSScriptRoot rev-parse HEAD 2>$null
+            if ($LASTEXITCODE -eq 0 -and $commitValue) { $commit = [string]($commitValue | Select-Object -First 1) }
+        } catch { }
+    }
+    return [pscustomobject]@{ Branch = $branch; Commit = $commit }
+}
+
+function New-OverviewExportTable {
+    $table = [System.Data.DataTable]::new()
+    [void]$table.Columns.Add("Seção", [string])
+    [void]$table.Columns.Add("Conteúdo", [string])
+
+    $entries = @(
+        [pscustomobject]@{ Section = "Computador e usuário"; Value = [string]$machineLabel.Text }
+        [pscustomobject]@{ Section = "Resumo da coleta"; Value = [string]$summaryLabel.Text }
+        [pscustomobject]@{ Section = "Pontos que merecem atenção"; Value = [string]$alerts.Text }
+    )
+    foreach ($entry in $entries) {
+        $row = $table.NewRow()
+        $row["Seção"] = $entry.Section
+        $row["Conteúdo"] = $entry.Value
+        [void]$table.Rows.Add($row)
+    }
+    return ,$table
+}
+
+function Get-ExportGridTable {
+    param($Grid, [string]$Name)
+
+    if ($null -eq $Grid -or $Grid.DataSource -isnot [System.Data.DataTable]) {
+        throw "A aba '$Name' ainda não possui uma tabela de coleta válida."
+    }
+
+    $sourceTable = $Grid.DataSource
+    if ($sourceTable.Columns.Count -gt 0) { return ,$sourceTable }
+
+    # An empty inventory is still a valid result; make that explicit in its CSV.
+    $emptyTable = [System.Data.DataTable]::new()
+    [void]$emptyTable.Columns.Add("Resultado", [string])
+    $row = $emptyTable.NewRow()
+    $row["Resultado"] = "A consulta foi concluída sem retornar registros."
+    [void]$emptyTable.Rows.Add($row)
+    return ,$emptyTable
+}
+
+function Export-DiagnosticPackage {
+    if (-not $script:LastRefreshComplete) {
+        [System.Windows.Forms.MessageBox]::Show(
+            "Gere uma coleta completa e sem falhas antes de criar o pacote.",
+            "Coleta ainda não está pronta",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
+        return
+    }
+    if ($script:IsExportingPackage) { return }
+
+    $script:IsExportingPackage = $true
+    $form.UseWaitCursor = $true
+    $refreshAll.Enabled = $false
+    $adminButton.Enabled = $false
+    $copyTab.Enabled = $false
+    $exportPackage.Enabled = $false
+
+    $sessionRoot = ""
+    try {
+        $tableMap = [ordered]@{
+            "visao-geral.csv" = (New-OverviewExportTable)
+            "rede.csv" = (Get-ExportGridTable -Grid $gridNetwork -Name "Rede")
+            "processos.csv" = (Get-ExportGridTable -Grid $gridProcesses -Name "Processos")
+            "usuarios.csv" = (Get-ExportGridTable -Grid $gridUsers -Name "Usuários")
+            "inicializacao.csv" = (Get-ExportGridTable -Grid $gridStartup -Name "Inicialização")
+            "protecao.csv" = (Get-ExportGridTable -Grid $gridProtection -Name "Proteção")
+            "servicos.csv" = (Get-ExportGridTable -Grid $gridServices -Name "Serviços")
+            "drivers.csv" = (Get-ExportGridTable -Grid $gridDrivers -Name "Drivers")
+        }
+
+        $root = Join-Path $PSScriptRoot "coletas-locais"
+        [void][System.IO.Directory]::CreateDirectory($root)
+        $baseFolderName = Get-Date -Format "yyyy-MM-dd_HHmm"
+        $folderName = $baseFolderName
+        $sessionRoot = Join-Path $root $folderName
+        $suffix = 2
+        while (Test-Path -LiteralPath $sessionRoot) {
+            $folderName = "{0}_{1:D2}" -f $baseFolderName, $suffix
+            $sessionRoot = Join-Path $root $folderName
+            $suffix++
+        }
+
+        $completeDirectory = Join-Path $sessionRoot "completo"
+        $shareDirectory = Join-Path $sessionRoot "compartilhavel"
+        [void][System.IO.Directory]::CreateDirectory($completeDirectory)
+        [void][System.IO.Directory]::CreateDirectory($shareDirectory)
+
+        $source = Get-ExportSourceMetadata
+        $generatedAt = Get-Date
+        $fileList = @($tableMap.Keys) -join ", "
+        $stageDetails = @($script:RefreshStageResults.GetEnumerator() | ForEach-Object {
+            [pscustomobject]@{
+                etapa = [string]$_.Key
+                estado = [string]$_.Value.Status
+                registros = [int]$_.Value.Records
+            }
+        })
+
+        foreach ($mode in @(
+            [pscustomobject]@{ Name = "completo"; Directory = $completeDirectory; Mask = $false }
+            [pscustomobject]@{ Name = "compartilhavel"; Directory = $shareDirectory; Mask = $true }
+        )) {
+            foreach ($fileName in $tableMap.Keys) {
+                Write-ExportCsv -Table $tableMap[$fileName] -Path (Join-Path $mode.Directory $fileName) -MaskSensitiveData $mode.Mask
+            }
+
+            $summaryLines = [System.Collections.Generic.List[string]]::new()
+            $summaryLines.Add("PC Inspector — Pacote completo de diagnóstico")
+            $summaryLines.Add("Gerado em: $($generatedAt.ToString('dd/MM/yyyy HH:mm:ss'))")
+            $summaryLines.Add("Versão: Em desenvolvimento (sem versão formal)")
+            $summaryLines.Add("Computador: $env:COMPUTERNAME")
+            $summaryLines.Add("Usuário: $env:USERNAME")
+            $summaryLines.Add("Executado como administrador: $(Test-IsAdministrator)")
+            $summaryLines.Add("Branch de origem: $($source.Branch)")
+            $summaryLines.Add("Commit de origem: $($source.Commit)")
+            $summaryLines.Add("Estado: coleta completa")
+            $summaryLines.Add("")
+            $summaryLines.Add("Etapas:")
+            foreach ($stage in $stageDetails) {
+                $summaryLines.Add("- $($stage.etapa): $($stage.estado) ($($stage.registros) registro(s))")
+            }
+            $summaryLines.Add("")
+            $summaryLines.Add("Arquivos CSV: $fileList")
+            if ($mode.Mask) {
+                $summaryLines.Add("Privacidade: nomes de usuário/computador, caminhos pessoais e endereços IP foram mascarados.")
+            } else {
+                $summaryLines.Add("Privacidade: dados exportados sem censura.")
+            }
+
+            $summaryText = $summaryLines -join [Environment]::NewLine
+            if ($mode.Mask) { $summaryText = Protect-ExportValue -Value $summaryText }
+            $encoding = [System.Text.UTF8Encoding]::new($true)
+            [System.IO.File]::WriteAllText((Join-Path $mode.Directory "resumo.txt"), $summaryText, $encoding)
+
+            $metadata = [ordered]@{
+                aplicativo = "PC Inspector"
+                versao = "Em desenvolvimento (sem versão formal)"
+                gerado_em = $generatedAt.ToString("o")
+                computador = $env:COMPUTERNAME
+                usuario = $env:USERNAME
+                administrador = [bool](Test-IsAdministrator)
+                branch_origem = $source.Branch
+                commit_origem = $source.Commit
+                estado_coleta = "Completa"
+                modalidade = $mode.Name
+                censura_aplicada = [bool]$mode.Mask
+                etapas = $stageDetails
+                arquivos_csv = @($tableMap.Keys)
+            }
+            $metadataText = $metadata | ConvertTo-Json -Depth 6
+            if ($mode.Mask) { $metadataText = Protect-ExportValue -Value $metadataText }
+            [System.IO.File]::WriteAllText((Join-Path $mode.Directory "metadados.json"), $metadataText, $encoding)
+        }
+
+        $statusLabel.Text = "Pacote completo gerado em: $sessionRoot"
+        $successMessage = [string]::Join([Environment]::NewLine, @(
+            "Pacote completo de diagnóstico gerado com sucesso."
+            ""
+            $sessionRoot
+            ""
+            "As pastas 'completo' e 'compartilhavel' contêm os mesmos relatórios, com e sem censura."
+        ))
+        [System.Windows.Forms.MessageBox]::Show(
+            $successMessage,
+            "PC Inspector — pacote gerado",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
+    } catch {
+        $statusLabel.Text = "Falha ao gerar o pacote: $($_.Exception.Message)"
+        $message = $_.Exception.Message
+        if ($sessionRoot) {
+            $message += ([Environment]::NewLine + [Environment]::NewLine + "A pasta pode conter arquivos parciais: $sessionRoot")
+        }
+        [System.Windows.Forms.MessageBox]::Show(
+            $message,
+            "Falha ao gerar pacote",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        ) | Out-Null
+    } finally {
+        $form.UseWaitCursor = $false
+        $refreshAll.Enabled = $true
+        $adminButton.Enabled = $true
+        $copyTab.Enabled = $true
+        $exportPackage.Enabled = $script:LastRefreshComplete
+        $script:IsExportingPackage = $false
+    }
+}
+
 function Copy-CurrentTab {
     param([bool]$MaskSensitiveData = $false)
     try {
@@ -2453,18 +2677,27 @@ function Invoke-RefreshStage {
 
     $script:RefreshStageLabel = "Etapa $Index/$Total — $Name"
     $script:RefreshItemCount = 0
+    $script:RefreshStageResults[$Name] = [pscustomobject]@{ Status = "Em andamento"; Records = 0 }
     $statusLabel.Text = "$($script:RefreshStageLabel): iniciando..."
     [System.Windows.Forms.Application]::DoEvents()
-    if ($script:CancelRefresh) { return $false }
+    if ($script:CancelRefresh) {
+        $script:RefreshStageResults[$Name] = [pscustomobject]@{ Status = "Cancelada"; Records = 0 }
+        return $false
+    }
 
     try {
         $data = @(& $Collector)
-        if ($script:CancelRefresh) { return $false }
+        if ($script:CancelRefresh) {
+            $script:RefreshStageResults[$Name] = [pscustomobject]@{ Status = "Cancelada"; Records = 0 }
+            return $false
+        }
         Set-GridData $Grid $data
+        $script:RefreshStageResults[$Name] = [pscustomobject]@{ Status = "Concluída"; Records = $data.Count }
         $statusLabel.Text = "Etapa $Index/$Total concluída — $($Name): $($data.Count) registro(s)."
         [System.Windows.Forms.Application]::DoEvents()
         return $true
     } catch {
+        $script:RefreshStageResults[$Name] = [pscustomobject]@{ Status = "Falhou"; Records = 0 }
         $script:RefreshFailures.Add("$($Name): $($_.Exception.Message)")
         $statusLabel.Text = "Falha na etapa $Name. Mantendo os dados anteriores e continuando..."
         [System.Windows.Forms.Application]::DoEvents()
@@ -2480,6 +2713,8 @@ function Refresh-All {
     $script:ServiceSnapshot = $null
     $script:RefreshItemCount = 0
     $script:RefreshFailures = [System.Collections.Generic.List[string]]::new()
+    $script:RefreshStageResults = [ordered]@{}
+    $script:LastRefreshComplete = $false
     $form.UseWaitCursor = $true
     $refreshAll.Enabled = $false
     $adminButton.Enabled = $false
@@ -2511,6 +2746,7 @@ function Refresh-All {
             [System.Windows.Forms.Application]::DoEvents()
             try { Update-Overview } catch { $script:RefreshFailures.Add("Visão geral: $($_.Exception.Message)") }
             $script:LastRefresh = Get-Date
+            if ($script:RefreshFailures.Count -eq 0) { $script:LastRefreshComplete = $true }
         }
 
         if ($script:CancelRefresh) {
@@ -2527,6 +2763,7 @@ function Refresh-All {
         $adminButton.Enabled = $true
         $copyTab.Enabled = $true
         $script:cancelRefreshButton.Enabled = $false
+        $exportPackage.Enabled = $script:LastRefreshComplete
         $script:IsRefreshing = $false
         $script:CancelRefresh = $false
     }
@@ -2562,6 +2799,7 @@ $adminButton.Add_Click({
         $statusLabel.Text = "A elevação não foi iniciada: $($_.Exception.Message)"
     }
 })
+$exportPackage.Add_Click({ Export-DiagnosticPackage })
 $refreshAll.Add_Click({ Refresh-All })
 $form.Add_Shown({ Refresh-All })
 [void]$form.ShowDialog()
