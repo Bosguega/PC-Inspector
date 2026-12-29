@@ -658,6 +658,44 @@ Invoke-Test "Rede e Processos compartilham uma única consulta de inventário de
     }
 }
 
+Invoke-Test "Rede e Serviços compartilham uma única consulta de serviços do Windows" {
+    $snapshot = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-ServiceSnapshot"
+    }, $true)
+    $network = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-NetworkInventory"
+    }, $true)
+    $services = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-ServiceInventory"
+    }, $true)
+    $refresh = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Refresh-All"
+    }, $true)
+    if ($null -eq $snapshot -or $null -eq $network -or $null -eq $services -or $null -eq $refresh) {
+        throw "Uma das funções de snapshot/coleta não foi encontrada."
+    }
+    if (([regex]::Matches($snapshot.Extent.Text, 'Get-CimInstance\s+Win32_Service')).Count -ne 1 -or
+        $network.Extent.Text -notmatch 'Get-ServiceSnapshot' -or
+        $services.Extent.Text -notmatch 'Get-ServiceSnapshot') {
+        throw "Rede e Serviços não compartilham a consulta Win32_Service."
+    }
+    if ($network.Extent.Text -match 'Get-CimInstance\s+Win32_Service' -or
+        $services.Extent.Text -match 'Get-CimInstance\s+Win32_Service') {
+        throw "Uma das abas ainda consulta Win32_Service diretamente."
+    }
+    if ($refresh.Extent.Text -notmatch '\$script:ServiceSnapshot\s*=\s*\$null') {
+        throw "O snapshot de serviços não é renovado no início de cada coleta."
+    }
+}
+
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
