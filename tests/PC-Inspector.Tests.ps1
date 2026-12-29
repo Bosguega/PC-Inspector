@@ -41,6 +41,8 @@ if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
     throw "PC-Inspector.ps1 não encontrado em: $sourcePath"
 }
 
+$sourceText = [System.IO.File]::ReadAllText($sourcePath)
+
 $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -761,6 +763,32 @@ Invoke-Test "Censura global mascara endpoint IPv6 e preserva a porta" {
     $actual = Protect-ExportValue -Value "Destino [2001:db8:1234:5678:abcd:ef01:2345:6789]:443"
     if (-not $actual.Contains("[2001:db8:1234:5678:****:****:****:****]:443")) {
         throw "IPv6 não foi mascarado: $actual"
+    }
+}
+
+Invoke-Test "Cópia aplica a proteção global em todas as células, não só na aba Rede" {
+    $copyFunction = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Copy-CurrentTab"
+    }, $true)
+    if ($null -eq $copyFunction -or $copyFunction.Extent.Text -notmatch 'Protect-ExportValue' -or
+        $copyFunction.Extent.Text -notmatch '\$MaskSensitiveData') {
+        throw "A cópia não aplica a proteção centralizada aos dados exportados."
+    }
+    if ($copyFunction.Extent.Text -match '\$tab\s+-eq\s+\$tabNetwork.*Mask') {
+        throw "A censura ainda está condicionada à aba Rede."
+    }
+}
+
+Invoke-Test "Menu de cópia oferece explicitamente as versões censurada e integral" {
+    $handlerStart = $sourceText.IndexOf('$copyTab.Add_Click({')
+    $handlerEnd = $sourceText.IndexOf('$adminButton.Add_Click({', $handlerStart)
+    if ($handlerStart -lt 0 -or $handlerEnd -le $handlerStart) { throw "Handler do botão Copiar aba não localizado." }
+    $handler = $sourceText.Substring($handlerStart, $handlerEnd - $handlerStart)
+    if ($handler -notmatch 'Copiar com censura' -or $handler -notmatch 'Copiar sem censura' -or
+        $handler -notmatch 'MaskSensitiveData') {
+        throw "As duas modalidades de cópia não estão disponíveis."
     }
 }
 
