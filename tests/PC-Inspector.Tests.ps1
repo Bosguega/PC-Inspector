@@ -67,6 +67,7 @@ $functionsToLoad = @(
     "Mask-NetworkEndpoint",
     "ConvertFrom-PnpDeviceState",
     "Get-FileCacheKey",
+    "Get-FileCacheKeyFromItem",
     "Get-AuthenticodeSignerName",
     "Get-LolbinUsageAssessment"
 )
@@ -283,6 +284,17 @@ Invoke-Test "Texto que não é endpoint permanece inalterado" {
     Assert-Equal "Non-endpoint text" "conexão local" (Mask-NetworkEndpoint "conexão local")
 }
 
+Invoke-Test "Chave calculada a partir de FileInfo coincide com a chave por caminho" {
+    $tempFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $file = Get-Item -LiteralPath $tempFile
+        $fromItem = Get-FileCacheKeyFromItem -File $file
+        $fromPath = Get-FileCacheKey -Path $tempFile
+        Assert-Equal "FileInfo cache key" $fromPath $fromItem
+    } finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
+}
 Invoke-Test "Chave de cache de arquivo é estável enquanto metadados não mudam" {
     $tempFile = [System.IO.Path]::GetTempFileName()
     try {
@@ -599,6 +611,20 @@ Invoke-Test "Rede avalia assinatura uma vez por caminho entre endpoints TCP e UD
     }
 }
 
+Invoke-Test "Avaliação de inicialização obtém metadados do executável uma única vez" {
+    $node = $ast.Find({
+        param($candidate)
+        $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $candidate.Name -eq "Get-StartupFileAssessment"
+    }, $true)
+    if ($null -eq $node) { throw "Get-StartupFileAssessment não encontrada." }
+    $body = $node.Extent.Text
+    if (([regex]::Matches($body, 'Get-Item\s+-LiteralPath\s+\$Executable')).Count -ne 1 -or
+        $body -match 'Test-Path\s+-LiteralPath\s+\$Executable' -or
+        $body -notmatch 'Get-FileCacheKeyFromItem\s+-File\s+\$file') {
+        throw "A avaliação de inicialização ainda repete consultas de existência/metadados."
+    }
+}
 Invoke-Test "Cache de signatário calcula metadados do arquivo uma vez por consulta" {
     $publisher = $ast.Find({
         param($candidate)
@@ -614,9 +640,9 @@ Invoke-Test "Cache de signatário calcula metadados do arquivo uma vez por consu
     if (([regex]::Matches($publisher.Extent.Text, 'Get-FileCacheKey')).Count -ne 1) {
         throw "Get-ExecutablePublisher recalcula a chave de metadados."
     }
-    if (([regex]::Matches($startup.Extent.Text, 'Get-FileCacheKey')).Count -ne 1 -or
-        $startup.Extent.Text -notmatch '\$executableCacheKey\s*=\s*Get-FileCacheKey\s+-Path\s+\$Executable') {
-        throw "A avaliação de inicialização não reutiliza a chave local do executável."
+    if ($startup.Extent.Text -notmatch '\$executableCacheKey\s*=\s*Get-FileCacheKeyFromItem\s+-File\s+\$file' -or
+        $startup.Extent.Text -match 'Get-FileCacheKey\s+-Path') {
+        throw "A avaliação de inicialização não reutiliza os metadados do arquivo já obtido."
     }
 }
 
