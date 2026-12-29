@@ -10,6 +10,8 @@ $script:AppTitle = "PC Inspector"
 $script:SignatureCache = @{}
 $script:PublisherCache = @{}
 $script:StartupSignatureCache = @{}
+$script:ProcessSnapshot = $null
+$script:ServiceSnapshot = $null
 $script:LastRefresh = $null
 
 function Test-IsAdministrator {
@@ -31,23 +33,70 @@ function Get-ProcessContext {
     return "Origem não confirmada (caminho indisponível)"
 }
 
-function Get-ExecutablePublisher {
-    param([string]$Path)
-    if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
-    if ($script:PublisherCache.ContainsKey($Path)) { return [string]$script:PublisherCache[$Path] }
+function Get-FileCacheKeyFromItem {
+    param([System.IO.FileInfo]$File)
 
-    $publisher = ""
+    if (-not $File -or $File.PSIsContainer) {
+        return ("uncached:" + [guid]::NewGuid().ToString("N"))
+    }
+
+    $fullPath = [System.IO.Path]::GetFullPath([string]$File.FullName).ToUpperInvariant()
+    return ("{0}|{1}|{2}" -f $fullPath, [long]$File.Length, [long]$File.LastWriteTimeUtc.Ticks)
+}
+
+function Get-FileCacheKey {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return ("uncached:" + [guid]::NewGuid().ToString("N"))
+    }
+
+    try {
+        $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+        return (Get-FileCacheKeyFromItem -File $file)
+    } catch {
+        # A confirmed missing path gets a stable key; if the file appears later,
+        # its real metadata produces a different key. Other metadata failures are never reused.
+        if ($_.CategoryInfo.Category -eq [System.Management.Automation.ErrorCategory]::ObjectNotFound) {
+            try {
+                $missingPath = [System.IO.Path]::GetFullPath($Path).ToUpperInvariant()
+                return ("missing:{0}" -f $missingPath)
+            } catch { }
+        }
+        return ("uncached:" + [guid]::NewGuid().ToString("N"))
+    }
+}
+
+function Get-AuthenticodeSignerName {
+    param($Signature)
+
+    if (-not $Signature -or $Signature.Status -ne "Valid" -or -not $Signature.SignerCertificate) {
+        return ""
+    }
+
+    try {
+        return [string]$Signature.SignerCertificate.GetNameInfo(
+            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
+            $false
+        )
+    } catch {
+        return ""
+    }
+}
+
+function Get-ExecutablePublisher {
+    param([string]$Path, [string]$CacheKey = "")
+    if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
+    if ([string]::IsNullOrWhiteSpace($CacheKey)) { $CacheKey = Get-FileCacheKey -Path $Path }
+    if ($script:PublisherCache.ContainsKey($CacheKey)) { return [string]$script:PublisherCache[$CacheKey] }
+
+    $signer = ""
     try {
         $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
-        if ($signature.Status -eq "Valid" -and $signature.SignerCertificate) {
-            $publisher = [string]$signature.SignerCertificate.GetNameInfo(
-                [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
-                $false
-            )
-        }
+        $signer = Get-AuthenticodeSignerName -Signature $signature
     } catch { }
-    $script:PublisherCache[$Path] = $publisher
-    return $publisher
+    $script:PublisherCache[$CacheKey] = $signer
+    return $signer
 }
 
 function Get-SafeValue {
@@ -55,8 +104,151 @@ function Get-SafeValue {
     try { & $Action } catch { $Default }
 }
 
+function ConvertTo-FirewallProfileLabel {
+    param([string]$Name)
+    switch -Regex ($Name) {
+        '^(?i:Domain)$' { return "Domínio" }
+        '^(?i:Private)$' { return "Privado" }
+        '^(?i:Public)$' { return "Público" }
+        default { return $Name }
+    }
+}
+
+function Get-DefenderHistoryLabel {
+    param([int]$Count)
+    if ($Count -gt 0) { return "$Count registro(s) no histórico" }
+    return "Nenhum registro no histórico"
+}
+
+function Get-StartupLocationContext {
+    param([string]$Executable, [string]$TaskPath = "")
+    if ($TaskPath -like "\Microsoft\Windows\*") { return "Localização: pasta de tarefas Microsoft/Windows" }
+    if ($Executable -match '^[A-Za-z]:\\Windows\\') { return "Localização: pasta do Windows" }
+    if ($Executable -match '^[A-Za-z]:\\Program Files(?: \(x86\))?\\') { return "Localização: Program Files" }
+    return "Localização não classificada"
+}
+
+function Get-ShortcutExecutablePath {
+    param([string]$TargetPath, [string]$Arguments = "")
+    return [string]$TargetPath
+}
+
+function Update-RefreshHeartbeat {
+    param([string]$Stage, [int]$Every = 10)
+    $script:RefreshItemCount++
+    if ($script:RefreshItemCount -ge $Every -and ($script:RefreshItemCount % $Every) -eq 0) {
+        $statusLabel.Text = "$($script:RefreshStageLabel) — $($script:RefreshItemCount) operação(ões) processada(s)."
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    return (-not $script:CancelRefresh)
+}
+
+function Get-LolbinUsageAssessment {
+    param([string]$Executable, [string]$Arguments = "")
+
+    if ([string]::IsNullOrWhiteSpace($Executable)) { return "—" }
+    try {
+        $name = [System.IO.Path]::GetFileName($Executable.Trim('"')).ToLowerInvariant()
+    } catch {
+        $name = ($Executable -split '[\\/]' | Select-Object -Last 1).ToLowerInvariant()
+    }
+
+    $knownHosts = @(
+        "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
+        "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe"
+    )
+    if ($name -notin $knownHosts) { return "—" }
+
+    $text = [string]$Arguments
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return "Utilitário de uso dual; argumentos não disponíveis para análise."
+    }
+
+    $hasRemoteReference = $text -match '(?i)\bhttps?://|\bftp://|\\\\[^\\\s]+\\[^\\\s]+'
+    $hasEncodedCommand = $text -match '(?i)(?:^|\s)-(?:enc|encodedcommand)(?:\s|:|$)'
+    $hasDynamicExecution = $text -match '(?i)\b(?:iex|invoke-expression|downloadstring|downloadfile|frombase64string|start-bitstransfer|invoke-webrequest|webclient)\b'
+    $hasInlineScript = $text -match '(?i)(?:javascript:|vbscript:|scrobj\.dll)'
+    $hasScriptFile = $text -match '(?i)\.(?:ps1|psm1|vbs|vbe|js|jse|hta|sct|wsf)(?:\s|$|")'
+    $observations = [System.Collections.Generic.List[string]]::new()
+    $contextRequired = $false
+
+    switch ($name) {
+        { $_ -in @("powershell.exe", "pwsh.exe") } {
+            if ($hasEncodedCommand) { $observations.Add("Comando PowerShell codificado; conteúdo não foi executado nem decodificado"); $contextRequired = $true }
+            if ($hasRemoteReference) { $observations.Add("Referência a conteúdo remoto nos argumentos"); $contextRequired = $true }
+            if ($hasDynamicExecution) { $observations.Add("Comando com padrão de carregamento ou execução dinâmica"); $contextRequired = $true }
+            if ($hasScriptFile) { $observations.Add("Arquivo de script informado nos argumentos") }
+        }
+        { $_ -in @("wscript.exe", "cscript.exe") } {
+            if ($hasRemoteReference) { $observations.Add("Referência remota nos argumentos do host de scripts"); $contextRequired = $true }
+            if ($hasScriptFile) { $observations.Add("Arquivo de script informado ao host") }
+        }
+        "mshta.exe" {
+            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Conteúdo remoto ou script inline informado ao MSHTA"); $contextRequired = $true }
+            elseif ($text -match '(?i)\.hta(?:\s|$)') { $observations.Add("Arquivo HTA informado ao MSHTA") }
+        }
+        "rundll32.exe" {
+            if ($hasRemoteReference -or $hasInlineScript) { $observations.Add("Referência remota ou script inline nos argumentos do Rundll32"); $contextRequired = $true }
+            elseif ($text -match '(?i)\.dll\s*,') { $observations.Add("DLL e ponto de entrada informados ao Rundll32") }
+        }
+        "regsvr32.exe" {
+            if ($hasRemoteReference -or $text -match '(?i)/i\s*:') { $observations.Add("Parâmetro de instalação/registro de componente informado"); $contextRequired = $true }
+        }
+        "certutil.exe" {
+            if ($hasRemoteReference -or $text -match '(?i)-(?:urlcache|decode|decodehex)\b') { $observations.Add("Parâmetro de transferência ou conversão de certificado/arquivo informado"); $contextRequired = $true }
+        }
+        "bitsadmin.exe" {
+            if ($hasRemoteReference -or $text -match '(?i)/(?:transfer|addfile|addfilewithcredentials)\b') { $observations.Add("Parâmetro de transferência BITS informado"); $contextRequired = $true }
+        }
+    }
+
+    if ($observations.Count -gt 0) {
+        $description = (($observations | Select-Object -Unique) -join "; ")
+        if ($contextRequired) { return "Requer contexto: $description" }
+        return "Uso identificado: $description"
+    }
+    return "Utilitário de uso dual; nenhum padrão específico detectado nos argumentos."
+}
+
+function Get-ProcessSnapshot {
+    if ($null -ne $script:ProcessSnapshot) { return $script:ProcessSnapshot }
+
+    try {
+        $script:ProcessSnapshot = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+            [pscustomobject]@{
+                Name = [string]$_.Name
+                ProcessId = [int]$_.ProcessId
+                ExecutablePath = [string]$_.ExecutablePath
+                CommandLine = [string]$_.CommandLine
+                WorkingSetSize = [long]$_.WorkingSetSize
+            }
+        })
+    } catch {
+        # Preserve the network inventory's previous Get-Process fallback.
+        # CommandLine is unavailable from this fallback source.
+        $script:ProcessSnapshot = @(Get-Process -ErrorAction Stop | ForEach-Object {
+            [pscustomobject]@{
+                Name = [string]$_.ProcessName
+                ProcessId = [int]$_.Id
+                ExecutablePath = ""
+                CommandLine = ""
+                WorkingSetSize = [long]$_.WorkingSet64
+            }
+        })
+    }
+
+    return $script:ProcessSnapshot
+}
+
+function Get-ServiceSnapshot {
+    if ($null -ne $script:ServiceSnapshot) { return $script:ServiceSnapshot }
+    $script:ServiceSnapshot = @(Get-CimInstance Win32_Service -ErrorAction Stop)
+    return $script:ServiceSnapshot
+}
+
 function Get-ProcessInventory {
-    $items = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+    $items = @(Get-ProcessSnapshot | ForEach-Object {
+        if (-not (Update-RefreshHeartbeat -Stage "Processos")) { return }
         $p = $_
         $path = [string]$p.ExecutablePath
 
@@ -73,37 +265,30 @@ function Get-ProcessInventory {
 
         $signature = "Não consultada (caminho indisponível)"
         if ($path) {
-            if (-not $script:SignatureCache.ContainsKey($path)) {
+            if (-not $script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $path))) {
                 try {
                     $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
-                    $script:SignatureCache[$path] = if ($sig.Status -eq "Valid") {
+                    $script:SignatureCache[(Get-FileCacheKey -Path $path)] = if ($sig.Status -eq "Valid") {
                         "Assinatura válida"
                     } elseif ($sig.Status -eq "NotSigned") {
                         "Não assinado"
                     } else {
                         "Assinatura: $($sig.Status)"
                     }
-                } catch { $script:SignatureCache[$path] = "Não verificado" }
+                } catch { $script:SignatureCache[(Get-FileCacheKey -Path $path)] = "Não verificado" }
             }
-            $signature = $script:SignatureCache[$path]
+            $signature = $script:SignatureCache[(Get-FileCacheKey -Path $path)]
         }
         $context = Get-ProcessContext -Name $p.Name -ProcessId $p.ProcessId -Path $path
-        if ($path -and $signature -eq "Assinatura válida" -and $context -eq "Caminho disponível; origem precisa ser avaliada") {
-            $publisher = Get-ExecutablePublisher -Path $path
-            if ($publisher) {
-                if ($publisher -match '(?i)Microsoft|Google|Adobe|Brave|Valve|Epic Games|Electronic Arts|Blizzard|GOG|Proton|Gen Digital|AVG|Logitech|Epson|NVIDIA|OpenAI|Facebook Technologies|SafeNet|Ollama') {
-                    $context = "Aplicativo conhecido: $publisher"
-                } else {
-                    $context = "Fornecedor identificado: $publisher"
-                }
-            }
-        }
+        $usageExecutable = if ($path) { $path } else { [string]$p.Name }
+        $usageObserved = Get-LolbinUsageAssessment -Executable $usageExecutable -Arguments ([string]$p.CommandLine)
 
         [pscustomobject]@{
             Processo = $p.Name
             PID = $p.ProcessId
             "Uso de memória (MB)" = if ($p.WorkingSetSize) { [math]::Round($p.WorkingSetSize / 1MB, 1) } else { 0 }
             Contexto = $context
+            "Uso observado" = $usageObserved
             Assinatura = $signature
             Caminho = if ($path) { $path } else { "Caminho não acessível" }
         }
@@ -225,19 +410,20 @@ function Get-HttpSysListenerMap {
 
 function Get-NetworkInventory {
     $processInfo = @{}
-    try {
-        Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
-            $processInfo[[int]$_.ProcessId] = [pscustomobject]@{Name=[string]$_.Name;Path=[string]$_.ExecutablePath}
-        }
-    } catch {
-        Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
-            $processInfo[[int]$_.Id] = [pscustomobject]@{Name=[string]$_.ProcessName;Path=""}
+    # Cache signature results locally: many endpoints can share one executable.
+    $signatureByPath = @{}
+    foreach ($process in @(Get-ProcessSnapshot)) {
+        if (-not (Update-RefreshHeartbeat -Stage "Rede")) { break }
+        $processInfo[[int]$process.ProcessId] = [pscustomobject]@{
+            Name = [string]$process.Name
+            Path = [string]$process.ExecutablePath
         }
     }
 
     $serviceInfo = @{}
     try {
-        Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object {$_.ProcessId -gt 0} | ForEach-Object {
+        Get-ServiceSnapshot | Where-Object {$_.ProcessId -gt 0} | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $id = [int]$_.ProcessId
             if (-not $serviceInfo.ContainsKey($id)) {$serviceInfo[$id] = [System.Collections.Generic.List[string]]::new()}
             $serviceInfo[$id].Add([string]$_.Name)
@@ -248,6 +434,7 @@ function Get-NetworkInventory {
 
     try {
         Get-NetTCPConnection -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $c = $_
             $id = [int]$c.OwningProcess
             $p = $processInfo[$id]
@@ -264,16 +451,23 @@ function Get-NetworkInventory {
             elseif ($path) {"Processo com caminho identificado"}
             else {"Caminho não disponível nesta coleta"}
 
-            $signature = "Não consultada (caminho indisponível)"
-            if ($path -and (Test-SafeFilePath $path)) {
-                if (-not $script:SignatureCache.ContainsKey($path)) {
-                    try {
-                        $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
-                        $script:SignatureCache[$path] = if ($sig.Status -eq "Valid") {"Assinatura válida"} elseif ($sig.Status -eq "NotSigned") {"Não assinado"} else {"Assinatura: $($sig.Status)"}
-                    } catch {$script:SignatureCache[$path] = "Não verificado"}
-                }
-                $signature = [string]$script:SignatureCache[$path]
-            } elseif ($path) {$signature = "Arquivo não localizado"}
+            $signatureLookupKey = if ($path) { $path } else { "<sem-caminho>:$id" }
+            if ($signatureByPath.ContainsKey($signatureLookupKey)) {
+                $signature = [string]$signatureByPath[$signatureLookupKey]
+            } else {
+                $signature = "Não consultada (caminho indisponível)"
+                if ($path -and (Test-SafeFilePath $path)) {
+                    $fileCacheKey = Get-FileCacheKey -Path $path
+                    if (-not $script:SignatureCache.ContainsKey($fileCacheKey)) {
+                        try {
+                            $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+                            $script:SignatureCache[$fileCacheKey] = if ($sig.Status -eq "Valid") {"Assinatura válida"} elseif ($sig.Status -eq "NotSigned") {"Não assinado"} else {"Assinatura: $($sig.Status)"}
+                        } catch {$script:SignatureCache[$fileCacheKey] = "Não verificado"}
+                    }
+                    $signature = [string]$script:SignatureCache[$fileCacheKey]
+                } elseif ($path) {$signature = "Arquivo não localizado"}
+                $signatureByPath[$signatureLookupKey] = $signature
+            }
 
             $state = switch ([string]$c.State) {
                 "Bound" {"Reservada localmente"}
@@ -303,20 +497,32 @@ function Get-NetworkInventory {
         $rows.Add([pscustomobject]@{Protocolo="TCP";Estado="Consulta indisponível";"Endereço local"="";"Endereço remoto"="";"Tipo de endereço"="";Processo="";PID="";Serviço="";Assinatura="";Contexto=$_.Exception.Message;Executável=""})
     }
 
+    if ($script:CancelRefresh) { return $rows }
     try {
         Get-NetUDPEndpoint -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Rede")) { return }
             $e = $_
             $id = [int]$e.OwningProcess
             $p = $processInfo[$id]
             $name = if ($p -and $p.Name) {$p.Name} elseif ($id -eq 4) {"System"} else {"Desconhecido"}
             $path = if ($p) {[string]$p.Path} else {""}
             $services = if ($serviceInfo.ContainsKey($id)) {@($serviceInfo[$id].ToArray()) -join ", "} else {""}
-            $signature = "Não consultada (caminho indisponível)"
-            if ($path -and (Test-SafeFilePath $path)) {
-                if (-not $script:SignatureCache.ContainsKey($path)) {
-                    try {$sig=Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop;$script:SignatureCache[$path]=if($sig.Status -eq "Valid"){"Assinatura válida"}elseif($sig.Status -eq "NotSigned"){"Não assinado"}else{"Assinatura: $($sig.Status)"}} catch {$script:SignatureCache[$path]="Não verificado"}
-                }
-                $signature = [string]$script:SignatureCache[$path]
+            $signatureLookupKey = if ($path) { $path } else { "<sem-caminho>:$id" }
+            if ($signatureByPath.ContainsKey($signatureLookupKey)) {
+                $signature = [string]$signatureByPath[$signatureLookupKey]
+            } else {
+                $signature = "Não consultada (caminho indisponível)"
+                if ($path -and (Test-SafeFilePath $path)) {
+                    $fileCacheKey = Get-FileCacheKey -Path $path
+                    if (-not $script:SignatureCache.ContainsKey($fileCacheKey)) {
+                        try {
+                            $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+                            $script:SignatureCache[$fileCacheKey] = if ($sig.Status -eq "Valid") {"Assinatura válida"} elseif ($sig.Status -eq "NotSigned") {"Não assinado"} else {"Assinatura: $($sig.Status)"}
+                        } catch {$script:SignatureCache[$fileCacheKey] = "Não verificado"}
+                    }
+                    $signature = [string]$script:SignatureCache[$fileCacheKey]
+                } elseif ($path) {$signature = "Arquivo não localizado"}
+                $signatureByPath[$signatureLookupKey] = $signature
             }
             $local = if ([string]$e.LocalAddress -match ':') {"[{0}]:{1}" -f $e.LocalAddress,$e.LocalPort} else {"{0}:{1}" -f $e.LocalAddress,$e.LocalPort}
             $context = if ($id -eq 4) {"Núcleo do Windows (PID 4)"} elseif ($services) {"Serviço(s): $services"} elseif ($path) {"Processo com caminho identificado"} else {"Caminho não disponível nesta coleta"}
@@ -363,12 +569,15 @@ function Get-UserInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
         Get-LocalUser -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Usuários")) { return }
             $rows.Add([pscustomobject]@{ Conta=$_.Name; Ativa=$_.Enabled; "Último acesso"=$_.LastLogon; Descrição=$_.Description; Grupo="—" })
         }
+        if ($script:CancelRefresh) { return $rows }
         try {
             # Resolve the built-in Administrators group by SID, independent of Windows display language.
             $adminGroup = Get-LocalGroup -SID "S-1-5-32-544" -ErrorAction Stop
             Get-LocalGroupMember -Group $adminGroup.Name -ErrorAction Stop | ForEach-Object {
+                if (-not (Update-RefreshHeartbeat -Stage "Usuários")) { return }
                 $name = $_.Name
                 $account = ($name -split '\\')[-1]
                 $match = $rows | Where-Object { $_.Conta -eq $account }
@@ -412,8 +621,7 @@ function Resolve-StartupExecutable {
             try {
                 $shell = New-Object -ComObject WScript.Shell
                 $link = $shell.CreateShortcut($shortcutPath)
-                $candidate = [string]$link.TargetPath
-                if ($link.Arguments) { $candidate = ($candidate + " " + [string]$link.Arguments).Trim() }
+                $candidate = Get-ShortcutExecutablePath -TargetPath ([string]$link.TargetPath) -Arguments ([string]$link.Arguments)
             } catch { }
             finally {
                 if ($shell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
@@ -453,75 +661,60 @@ function Resolve-StartupExecutable {
 }
 
 function Get-StartupFileAssessment {
-    param([string]$Executable, [string]$EntryName, [string]$TaskPath = "")
-
-    $exists = $false
-    $manufacturer = "Não identificado"
-    $signature = "Não verificada"
-    $context = "Origem não confirmada"
-    $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
-
-    if ($TaskPath -like "\Microsoft\Windows\*") {
-        $context = "Tarefa do Windows"
-    } elseif ($EntryName -match '(?i)ollama' -or $Executable -match '(?i)\\Ollama\\') {
-        $context = "Aplicativo conhecido: Ollama"
-    } elseif ($Executable -match '^[A-Za-z]:\\Windows\\') {
-        $context = "Executável na pasta do Windows"
-    } elseif ($Executable -match '^[A-Za-z]:\\Program Files(?: \(x86\))?\\') {
-        $context = "Aplicativo instalado"
-    }
-
-    if ($Executable -and (Test-Path -LiteralPath $Executable -PathType Leaf)) {
-        $exists = $true
+    param([string]$Executable, [string]$EntryName, [string]$TaskPath = "", [string]$Arguments = "")
+    $file = $null
+    if ($Executable) {
         try {
             $file = Get-Item -LiteralPath $Executable -ErrorAction Stop
-            if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
+            if ($file.PSIsContainer) { $file = $null }
         } catch { }
-
-        if (-not $script:StartupSignatureCache.ContainsKey($Executable)) {
-            # Reuse the process inventory result when this file was already checked.
-            if ($script:SignatureCache.ContainsKey($Executable)) {
-                $script:StartupSignatureCache[$Executable] = [pscustomobject]@{Status=[string]$script:SignatureCache[$Executable];Publisher=""}
+    }
+    $manufacturer = "Não identificado"
+    $signer = ""
+    $signature = "Não verificada"
+    $context = Get-StartupLocationContext -Executable $Executable -TaskPath $TaskPath
+    $usageObserved = Get-LolbinUsageAssessment -Executable $Executable -Arguments $Arguments
+    $displayPath = if ($Executable) { $Executable } else { "Executável não identificado" }
+    if ($file) {
+        $executableCacheKey = Get-FileCacheKeyFromItem -File $file
+        if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
+        if (-not $script:StartupSignatureCache.ContainsKey($executableCacheKey)) {
+            if ($script:SignatureCache.ContainsKey($executableCacheKey)) {
+                $script:StartupSignatureCache[$executableCacheKey] = [pscustomobject]@{Status=[string]$script:SignatureCache[$executableCacheKey];Publisher=""}
             } else {
                 try {
                     $sig = Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
                     $publisher = ""
-                    if ($sig.SignerCertificate) {
+                    if ($sig.Status -eq "Valid" -and $sig.SignerCertificate) {
                         $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
                     }
-                    $script:StartupSignatureCache[$Executable] = [pscustomobject]@{
+                    $script:StartupSignatureCache[$executableCacheKey] = [pscustomobject]@{
                         Status = if ($sig.Status -eq "Valid") { "Assinatura válida" } elseif ($sig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($sig.Status)" }
                         Publisher = $publisher
                     }
+                    $script:PublisherCache[$executableCacheKey] = [string]$publisher
                 } catch {
-                    $script:StartupSignatureCache[$Executable] = [pscustomobject]@{Status="Não verificada";Publisher=""}
+                    $script:StartupSignatureCache[$executableCacheKey] = [pscustomobject]@{Status="Não verificada";Publisher=""}
+                    $script:PublisherCache[$executableCacheKey] = ""
                 }
             }
         }
-        $cached = $script:StartupSignatureCache[$Executable]
-        $signature = [string]$cached.Status
-        if ($cached.Publisher) { $manufacturer = [string]$cached.Publisher }
-        $knownPublisher = $manufacturer -match '(?i)Brave Software|Epic Games|Valve|Electronic Arts|Blizzard|GOG|Proton|Google|Microsoft|Gen Digital|AVG|Logitech|Epson|NVIDIA|Ollama'
-        if ($context -eq "Origem não confirmada" -and $signature -eq "Assinatura válida" -and $knownPublisher) {
-            $context = "Aplicativo conhecido (assinatura válida)"
+        $signature = [string]$script:StartupSignatureCache[$executableCacheKey].Status
+        $signer = Get-ExecutablePublisher -Path $Executable -CacheKey $executableCacheKey
+        if ($signature -eq "Não assinado") {
+            $context += "; arquivo sem assinatura digital"
+        } elseif ($signature -eq "Assinatura válida") {
+            $context += "; assinatura válida (origem certificada, não garantia de segurança)"
+        } else {
+            $context += "; assinatura não confirmada"
         }
     } elseif ($Executable) {
         $signature = "Arquivo não localizado"
-        if ($context -eq "Origem não confirmada") { $context = "Caminho não resolvido" }
+        $context += "; arquivo não localizado"
     } else {
         $signature = "Executável não identificado"
     }
-
-    if (-not $exists -and $context -eq "Aplicativo conhecido: Ollama") {
-        $context = "Aplicativo conhecido: Ollama (caminho não resolvido)"
-    }
-
-    return [pscustomobject]@{
-        Executável = $displayPath
-        Fabricante = $manufacturer
-        Assinatura = $signature
-        Contexto = $context
-    }
+    return [pscustomobject]@{Executável=$displayPath;Fabricante=$manufacturer;Signatário=$signer;Assinatura=$signature;Contexto=$context;UsoObservado=$usageObserved}
 }
 
 function Format-StartupTaskTrigger {
@@ -870,10 +1063,11 @@ function Get-StartupInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
         Get-CimInstance Win32_StartupCommand -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Inicialização")) { return }
             $entry = $_
             $command = [string]$entry.Command
             $executable = Resolve-StartupExecutable -Command $command
-            $assessment = Get-StartupFileAssessment -Executable $executable -EntryName ([string]$entry.Name)
+            $assessment = Get-StartupFileAssessment -Executable $executable -EntryName ([string]$entry.Name) -Arguments $command
             $startupState = Get-StartupApprovalStatus -Name ([string]$entry.Name) -Location ([string]$entry.Location) -Command $command
             $rows.Add([pscustomobject]@{
                 Tipo = "Programa de inicialização"
@@ -883,19 +1077,23 @@ function Get-StartupInventory {
                 Gatilho = "Logon/inicialização"
                 "Tipo de ação" = "Aplicativo/atalho"
                 Fabricante = $assessment.Fabricante
+                Signatário = $assessment.Signatário
                 Assinatura = $assessment.Assinatura
                 Executável = $assessment.Executável
                 Componente = "—"
                 Contexto = $assessment.Contexto
+                "Uso observado" = $assessment.UsoObservado
                 Detalhes = $command
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Tipo="Programa de inicialização";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";"Uso observado"="";Detalhes=$_.Exception.Message})
     }
 
+    if ($script:CancelRefresh) { return $rows }
     try {
         Get-ScheduledTask -ErrorAction Stop | ForEach-Object {
+            if (-not (Update-RefreshHeartbeat -Stage "Inicialização")) { return }
             $task = $_
             $state = [string]$task.State
             $stateLabel = switch ($state) {
@@ -928,7 +1126,7 @@ function Get-StartupInventory {
                     $resolved = Resolve-StartupExecutable -Command $execute
                     if ($resolved) {
                         $executables.Add($resolved)
-                        $assessments.Add((Get-StartupFileAssessment -Executable $resolved -EntryName $task.TaskName -TaskPath $task.TaskPath))
+                        $assessments.Add((Get-StartupFileAssessment -Executable $resolved -EntryName $task.TaskName -TaskPath $task.TaskPath -Arguments $arguments))
                     }
                     $detail = if ($resolved) { "Executar: $resolved" } else { "Executar: caminho não informado" }
                     if ($arguments) { $detail += " | Argumentos: $arguments" }
@@ -970,16 +1168,22 @@ function Get-StartupInventory {
 
             if ($assessments.Count -gt 0) {
                 $manufacturer = (($assessments | ForEach-Object { $_.Fabricante } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
+                $signer = (($assessments | ForEach-Object { $_.Signatário } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 $signature = (($assessments | ForEach-Object { $_.Assinatura } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
                 $context = (($assessments | ForEach-Object { $_.Contexto } | Where-Object { $_ } | Select-Object -Unique) -join "; ")
+                $usageObserved = (($assessments | ForEach-Object { $_.UsoObservado } | Where-Object { $_ -and $_ -ne "—" } | Select-Object -Unique) -join "; ")
+                if (-not $usageObserved) { $usageObserved = "—" }
                 if (-not $manufacturer) { $manufacturer = "Não identificado" }
                 if (-not $signature) { $signature = "Não consultada" }
                 if (-not $context) { $context = "Arquivo associado; origem precisa ser avaliada" }
             } else {
-                $isWindowsTask = $task.TaskPath -like "\Microsoft\Windows\*"
-                $manufacturer = if ($isWindowsTask) { "Microsoft/Windows" } else { "Não identificado" }
+                $manufacturer = "Não identificado"
+                $signer = ""
                 $signature = if ($actionTypes -contains "Manipulador COM") { "Servidor COM não localizado" } else { "Não aplicável à ação" }
-                $context = if ($isWindowsTask) { "Tarefa do Windows; sem arquivo associado identificado" } else { "Ação sem arquivo associado identificado" }
+                $context = Get-StartupLocationContext -TaskPath ([string]$task.TaskPath)
+                $usageObserved = "—"
+                if ($context -eq "Localização não classificada") { $context = "Ação sem arquivo associado identificado" }
+                else { $context += "; arquivo associado não identificado" }
             }
 
             $principal = [string]$task.Principal.UserId
@@ -991,15 +1195,17 @@ function Get-StartupInventory {
                 Gatilho = Format-StartupTaskTrigger -Triggers $task.Triggers
                 "Tipo de ação" = (($actionTypes | Select-Object -Unique) -join "; ")
                 Fabricante = $manufacturer
+                Signatário = $signer
                 Assinatura = $signature
                 Executável = if ($executables.Count) { (($executables | Select-Object -Unique) -join " | ") } else { "—" }
                 Componente = if ($components.Count) { (($components | Select-Object -Unique) -join " | ") } else { "—" }
                 Contexto = $context
+                "Uso observado" = $usageObserved
                 Detalhes = (($actionDetails | Select-Object -Unique) -join " | ")
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Assinatura="";Executável="";Componente="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Tipo="Tarefa agendada";Nome="Consulta indisponível";Usuário="";Estado="";Gatilho="";"Tipo de ação"="";Fabricante="";Signatário="";Assinatura="";Executável="";Componente="";Contexto="";"Uso observado"="";Detalhes=$_.Exception.Message})
     }
     return $rows
 }
@@ -1007,12 +1213,14 @@ function Get-StartupInventory {
 function Get-ServiceInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
     try {
-        $services = @(Get-CimInstance Win32_Service -ErrorAction Stop)
+        $services = @(Get-ServiceSnapshot)
         foreach ($service in $services) {
+            if (-not (Update-RefreshHeartbeat -Stage "Serviços")) { break }
             $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$($service.Name)"
             $registryImagePath = ""
             $serviceDll = ""
             try {
+                $registryData = $null
                 $registryData = Get-ItemProperty -LiteralPath $serviceKey -ErrorAction Stop
                 $registryImagePath = [string]$registryData.ImagePath
                 $serviceDll = [string](Get-ItemProperty -LiteralPath "$serviceKey\Parameters" -Name ServiceDll -ErrorAction SilentlyContinue).ServiceDll
@@ -1060,6 +1268,7 @@ function Get-ServiceInventory {
             $targetPath = if ($isSharedHost) { $serviceDll } else { $executable }
             $targetKind = if ($isSharedHost) { "DLL do serviço" } elseif ($executable) { "Executável do serviço" } else { "Arquivo do serviço não identificado" }
             $manufacturer = "Não identificado"
+            $signer = ""
             $signature = "Arquivo do serviço não identificado"
             $hostSignature = "Não aplicável"
             $context = "Consulta limitada: arquivo real do serviço não identificado"
@@ -1067,13 +1276,13 @@ function Get-ServiceInventory {
             # A assinatura do svchost.exe autentica somente o host.
             # Para serviços hospedados, a DLL configurada em ServiceDll é avaliada separadamente.
             if ($isSharedHost -and $executable -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
-                if (-not $script:SignatureCache.ContainsKey($executable)) {
+                if (-not $script:SignatureCache.ContainsKey((Get-FileCacheKey -Path $executable))) {
                     try {
                         $hostSig = Get-AuthenticodeSignature -LiteralPath $executable -ErrorAction Stop
-                        $script:SignatureCache[$executable] = if ($hostSig.Status -eq "Valid") { "Assinatura válida" } elseif ($hostSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($hostSig.Status)" }
-                    } catch { $script:SignatureCache[$executable] = "Não verificada" }
+                        $script:SignatureCache[(Get-FileCacheKey -Path $executable)] = if ($hostSig.Status -eq "Valid") { "Assinatura válida" } elseif ($hostSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($hostSig.Status)" }
+                    } catch { $script:SignatureCache[(Get-FileCacheKey -Path $executable)] = "Não verificada" }
                 }
-                $hostSignature = [string]$script:SignatureCache[$executable]
+                $hostSignature = [string]$script:SignatureCache[(Get-FileCacheKey -Path $executable)]
             } elseif ($executable -and -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
                 $hostSignature = "Arquivo do host não localizado"
             }
@@ -1084,37 +1293,25 @@ function Get-ServiceInventory {
                     if ($targetFile.VersionInfo.CompanyName) { $manufacturer = [string]$targetFile.VersionInfo.CompanyName }
                 } catch { }
 
-                if (-not $script:SignatureCache.ContainsKey($targetPath)) {
+                $targetCacheKey = Get-FileCacheKey -Path $targetPath
+                if (-not $script:SignatureCache.ContainsKey($targetCacheKey)) {
                     try {
                         $targetSig = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
-                        $script:SignatureCache[$targetPath] = if ($targetSig.Status -eq "Valid") { "Assinatura válida" } elseif ($targetSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($targetSig.Status)" }
-                    } catch { $script:SignatureCache[$targetPath] = "Não verificada" }
+                        $script:SignatureCache[$targetCacheKey] = if ($targetSig.Status -eq "Valid") { "Assinatura válida" } elseif ($targetSig.Status -eq "NotSigned") { "Não assinado" } else { "Assinatura: $($targetSig.Status)" }
+                        $script:PublisherCache[$targetCacheKey] = Get-AuthenticodeSignerName -Signature $targetSig
+                    } catch {
+                        $script:SignatureCache[$targetCacheKey] = "Não verificada"
+                        $script:PublisherCache[$targetCacheKey] = ""
+                    }
                 }
-                $signature = [string]$script:SignatureCache[$targetPath]
+                $signature = [string]$script:SignatureCache[(Get-FileCacheKey -Path $targetPath)]
 
-                if ($manufacturer -eq "Não identificado") {
-                    try {
-                        $targetCertificate = Get-AuthenticodeSignature -LiteralPath $targetPath -ErrorAction Stop
-                        if ($targetCertificate.SignerCertificate) {
-                            $certificateName = [string]$targetCertificate.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-                            if (-not [string]::IsNullOrWhiteSpace($certificateName)) { $manufacturer = $certificateName.Trim() }
-                        }
-                    } catch { }
-                }
+                $signer = Get-ExecutablePublisher -Path $targetPath
 
-                if ($manufacturer -match '(?i)Microsoft|Windows') {
-                    $context = "Componente do Windows"
-                } elseif ($manufacturer -match '(?i)AVG|Gen Digital|NVIDIA|Logitech|Epson|Google|Adobe|Valve|Brave|Epic|Electronic Arts|Blizzard|Ollama|Proton|OpenAI|GOG|Facebook Technologies|SafeNet') {
-                    $context = "Aplicativo conhecido"
-                } elseif ($targetPath -match '^[A-Za-z]:\\Windows\\') {
-                    $context = "Arquivo localizado na pasta do Windows"
-                } elseif ($signature -eq "Assinatura válida") {
-                    $context = "Arquivo assinado; fabricante não reconhecido"
-                } elseif ($signature -eq "Não assinado") {
-                    $context = "Arquivo sem assinatura digital; origem precisa ser avaliada"
-                } else {
-                    $context = "Arquivo localizado; assinatura não confirmada"
-                }
+                $context = Get-StartupLocationContext -Executable $targetPath
+                if ($signature -eq "Não assinado") { $context += "; arquivo sem assinatura digital" }
+                elseif ($signature -eq "Assinatura válida") { $context += "; assinatura válida (origem certificada, não garantia de segurança)" }
+                else { $context += "; assinatura não confirmada" }
                 if ($isSharedHost) { $context = "Serviço hospedado; DLL avaliada separadamente — $context" }
             } elseif ($targetPath) {
                 $signature = "Arquivo do serviço não localizado"
@@ -1168,6 +1365,7 @@ function Get-ServiceInventory {
                 Usuário = [string]$service.StartName
                 PID = [string]$service.ProcessId
                 Fabricante = $manufacturer
+                Signatário = $signer
                 Assinatura = $signature
                 "Assinatura do host" = $hostSignature
                 "Arquivo avaliado" = if ($targetPath) { $targetPath } else { "Não identificado" }
@@ -1177,10 +1375,30 @@ function Get-ServiceInventory {
             })
         }
     } catch {
-        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Assinatura="";"Assinatura do host"="";"Arquivo avaliado"="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
+        $rows.Add([pscustomobject]@{Serviço="Consulta indisponível";Nome="";Tipo="";Estado="";Inicialização="";Usuário="";PID="";Fabricante="";Signatário="";Assinatura="";"Assinatura do host"="";"Arquivo avaliado"="";Executável="";Contexto="";Detalhes=$_.Exception.Message})
     }
     return $rows
 }
+function ConvertFrom-PnpDeviceState {
+    param($ConfigManagerErrorCode)
+
+    if ($null -eq $ConfigManagerErrorCode -or [string]::IsNullOrWhiteSpace([string]$ConfigManagerErrorCode)) {
+        return "Não informado pelo Windows"
+    }
+
+    try {
+        $code = [int]$ConfigManagerErrorCode
+    } catch {
+        return "Não interpretado pelo Windows"
+    }
+
+    if ($code -eq 0) {
+        return "Funcionando corretamente"
+    }
+
+    return "Problema informado pelo Windows (código $code)"
+}
+
 function Get-DriverInventory {
     $rows = [System.Collections.Generic.List[object]]::new()
 
@@ -1188,6 +1406,7 @@ function Get-DriverInventory {
     try {
         $systemDrivers = @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop)
         foreach ($driver in $systemDrivers) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $rawPath = [Environment]::ExpandEnvironmentVariables([string]$driver.PathName).Trim()
             if ($rawPath -match '^"([^"]+)"') {
                 $driverPath = $Matches[1]
@@ -1215,27 +1434,35 @@ function Get-DriverInventory {
                     if ($file.VersionInfo.CompanyName) { $manufacturer = [string]$file.VersionInfo.CompanyName }
                     if ($file.VersionInfo.FileVersion) { $version = [string]$file.VersionInfo.FileVersion }
                 } catch { }
-                if (-not $script:SignatureCache.ContainsKey($driverPath)) {
+                $driverCacheKey = Get-FileCacheKey -Path $driverPath
+                if (-not $script:SignatureCache.ContainsKey($driverCacheKey)) {
                     try {
                         $sig = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
-                        $script:SignatureCache[$driverPath] = if ($sig.Status -eq "Valid") {
+                        $script:SignatureCache[$driverCacheKey] = if ($sig.Status -eq "Valid") {
                             "Assinatura válida"
                         } elseif ($sig.Status -eq "NotSigned") {
                             "Não assinado"
                         } else {
                             "Assinatura: $($sig.Status)"
                         }
-                    } catch { $script:SignatureCache[$driverPath] = "Não verificada" }
-                }
-                $signature = [string]$script:SignatureCache[$driverPath]
-                try {
-                    $cert = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
-                    if ($cert.SignerCertificate) {
-                        $signer = [string]$cert.SignerCertificate.GetNameInfo(
-                            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false
-                        )
+                        $script:PublisherCache[$driverCacheKey] = Get-AuthenticodeSignerName -Signature $sig
+                    } catch {
+                        $script:SignatureCache[$driverCacheKey] = "Não verificada"
+                        $script:PublisherCache[$driverCacheKey] = ""
                     }
-                } catch { }
+                }
+                $signature = [string]$script:SignatureCache[$driverCacheKey]
+                if ($script:PublisherCache.ContainsKey($driverCacheKey)) {
+                    $signer = [string]$script:PublisherCache[$driverCacheKey]
+                } else {
+                    # An earlier stage may have cached only the signature status.
+                    # Resolve the signer once, then reuse it for this file metadata version.
+                    try {
+                        $signerSignature = Get-AuthenticodeSignature -LiteralPath $driverPath -ErrorAction Stop
+                        $signer = Get-AuthenticodeSignerName -Signature $signerSignature
+                    } catch { $signer = "" }
+                    $script:PublisherCache[$driverCacheKey] = $signer
+                }
                 if ($manufacturer -eq "Não identificado" -and $signer) { $manufacturer = $signer }
             } elseif ($driverPath) {
                 $signature = "Não avaliada: arquivo não localizado"
@@ -1283,6 +1510,8 @@ function Get-DriverInventory {
         })
     }
 
+    if ($script:CancelRefresh) { return $rows }
+
     # PnP's IsSigned value is metadata, not a direct Authenticode check of the .sys file.
     # DISM provides the installed package's signing classification. Query once and cache catalog checks.
     $packageMap = @{}
@@ -1294,6 +1523,7 @@ function Get-DriverInventory {
     try {
         $installedPackages = @(Get-WindowsDriver -Online -All -ErrorAction Stop)
         foreach ($package in $installedPackages) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $packageInf = [string]$package.Driver
             if ($packageInf) { $packageMap[$packageInf] = $package }
             # Also index the original INF filename so printer-driver metadata
@@ -1316,6 +1546,8 @@ function Get-DriverInventory {
         }
     }
 
+    if ($script:CancelRefresh) { return $rows }
+
     # Query print queues once. Their names are used only to suppress legacy
     # Win32_PnPSignedDriver pseudo-rows that duplicate logical print queues.
     # If PrintManagement is unavailable, the original PnP inventory is preserved.
@@ -1329,6 +1561,7 @@ function Get-DriverInventory {
         try {
             $printerQueues = @(Get-Printer -ErrorAction Stop)
             foreach ($queue in $printerQueues) {
+                if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
                 $queueName = [string]$queue.Name
                 if ($queueName) { $printerQueueNameMap[$queueName] = $true }
             }
@@ -1338,15 +1571,19 @@ function Get-DriverInventory {
         }
     }
 
+    if ($script:CancelRefresh) { return $rows }
+
     # Build a single lookup of PnP entities as a second metadata source.
     $pnpEntityMap = @{}
     try {
         foreach ($entity in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $entityId = [string]$entity.PNPDeviceID
             if ($entityId) { $pnpEntityMap[$entityId] = $entity }
         }
     } catch { }
 
+    if ($script:CancelRefresh) { return $rows }
     try {
         $pnpDrivers = @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)
         $pnpDriverMap = @{}
@@ -1354,6 +1591,7 @@ function Get-DriverInventory {
             if ($knownDriver.DeviceID) { $pnpDriverMap[[string]$knownDriver.DeviceID] = $knownDriver }
         }
         foreach ($driver in $pnpDrivers) {
+            if (-not (Update-RefreshHeartbeat -Stage "Drivers")) { break }
             $deviceId = [string]$driver.DeviceID
             # Older Windows WMI records may expose a printer queue name as a
             # fake DeviceID. The matching PrintManagement queue is represented
@@ -1370,13 +1608,13 @@ function Get-DriverInventory {
 
             if ($deviceId -and $pnpPropertyCommand) {
                 $propertyNames = @("DEVPKEY_Device_FriendlyName","DEVPKEY_Device_DeviceDesc","DEVPKEY_Device_Manufacturer","DEVPKEY_Device_DriverProvider","DEVPKEY_Device_DriverVersion","DEVPKEY_Device_DriverInfPath","DEVPKEY_Device_Parent","DEVPKEY_Device_ContainerId","DEVPKEY_Device_Class","DEVPKEY_Device_Service")
-                foreach ($propertyName in $propertyNames) {
-                    try {
-                        foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyName -ErrorAction Stop)) {
-                            if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
-                        }
-                    } catch { }
-                }
+                try {
+                    # Get-PnpDeviceProperty accepts multiple keys in one call.
+                    # Batch them to avoid ten separate CIM requests per device.
+                    foreach ($property in @(Get-PnpDeviceProperty -InstanceId $deviceId -KeyName $propertyNames -ErrorAction Stop)) {
+                        if ($property.KeyName) { $deviceProperties[[string]$property.KeyName] = $property.Data }
+                    }
+                } catch { }
             }
 
             # Registry metadata is a final read-only fallback for devices whose
@@ -1486,6 +1724,11 @@ function Get-DriverInventory {
             if ($driver.DriverDate) { $details.Add("Data do driver: $($driver.DriverDate)") }
             if ($packageDetails) { $details.Add($packageDetails) }
             if (-not $dismAvailable) { $details.Add("DISM: $dismStatus") }
+            $deviceState = if ($pnpEntity) {
+                ConvertFrom-PnpDeviceState -ConfigManagerErrorCode $pnpEntity.ConfigManagerErrorCode
+            } else {
+                "Não informado pelo Windows"
+            }
             if ($pnpEntity -and $null -ne $pnpEntity.ConfigManagerErrorCode) {
                 $details.Add("Código de configuração: $($pnpEntity.ConfigManagerErrorCode)")
             }
@@ -1535,7 +1778,7 @@ function Get-DriverInventory {
                 Categoria = "Dispositivo (PnP)"
                 Nome = $friendlyName
                 Dispositivo = $deviceName
-                Estado = "Não consultado nesta classe"
+                Estado = $deviceState
                 Inicialização = ""
                 Fabricante = $manufacturerName
                 Fornecedor = $providerName
@@ -1683,7 +1926,7 @@ function Get-ProtectionSnapshot {
         "Firewall (Domínio)" = "Não disponível"
         "Firewall (Privado)" = "Não disponível"
         "Firewall (Público)" = "Não disponível"
-        "Detecções recentes" = "Não disponível"
+        "Registros no histórico" = "Não disponível"
     }
     try {
         $d = Get-MpComputerStatus -ErrorAction Stop
@@ -1693,12 +1936,13 @@ function Get-ProtectionSnapshot {
     } catch { }
     try {
         Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
-            $result["Firewall ($($_.Name))"] = if ($_.Enabled) { "Ativado" } else { "Desativado" }
+            $profileLabel = ConvertTo-FirewallProfileLabel -Name ([string]$_.Name)
+            $result["Firewall ($profileLabel)"] = if ($_.Enabled) { "Ativado" } else { "Desativado" }
         }
     } catch { }
     try {
         $threats = @(Get-MpThreatDetection -ErrorAction Stop)
-        $result["Detecções recentes"] = if ($threats.Count) { "$($threats.Count) registro(s) encontrado(s)" } else { "Nenhuma detecção registrada" }
+        $result["Registros no histórico"] = Get-DefenderHistoryLabel -Count $threats.Count
     } catch { }
     return [pscustomobject]$result
 }
@@ -1803,7 +2047,7 @@ $header.Controls.Add($subheading)
 
 $headerActions = [System.Windows.Forms.FlowLayoutPanel]::new()
 $headerActions.Dock = "Right"
-$headerActions.Width = 410
+$headerActions.Width = 535
 $headerActions.Height = 82
 $headerActions.FlowDirection = "RightToLeft"
 $headerActions.WrapContents = $false
@@ -1819,6 +2063,17 @@ $refreshAll.ForeColor = [System.Drawing.Color]::White
 $refreshAll.FlatStyle = "Flat"
 $refreshAll.FlatAppearance.BorderSize = 0
 [void]$headerActions.Controls.Add($refreshAll)
+
+$script:cancelRefreshButton = [System.Windows.Forms.Button]::new()
+$script:cancelRefreshButton.Text = "Cancelar coleta"
+$script:cancelRefreshButton.Size = [System.Drawing.Size]::new(104,34)
+$script:cancelRefreshButton.Margin = [System.Windows.Forms.Padding]::new(5,0,0,0)
+$script:cancelRefreshButton.BackColor = [System.Drawing.Color]::FromArgb(170,75,75)
+$script:cancelRefreshButton.ForeColor = [System.Drawing.Color]::White
+$script:cancelRefreshButton.FlatStyle = "Flat"
+$script:cancelRefreshButton.FlatAppearance.BorderSize = 0
+$script:cancelRefreshButton.Enabled = $false
+[void]$headerActions.Controls.Add($script:cancelRefreshButton)
 
 $copyTab = [System.Windows.Forms.Button]::new()
 $adminButton = [System.Windows.Forms.Button]::new()
@@ -2100,30 +2355,96 @@ function Copy-CurrentTab {
     }
 }
 
-function Refresh-All {
-    $form.UseWaitCursor = $true
-    $statusLabel.Text = "Coletando informações..."
+function Invoke-RefreshStage {
+    param([string]$Name, [int]$Index, [int]$Total, $Grid, [scriptblock]$Collector)
+
+    $script:RefreshStageLabel = "Etapa $Index/$Total — $Name"
+    $script:RefreshItemCount = 0
+    $statusLabel.Text = "$($script:RefreshStageLabel): iniciando..."
     [System.Windows.Forms.Application]::DoEvents()
+    if ($script:CancelRefresh) { return $false }
+
     try {
-        Set-GridData $gridNetwork (Get-NetworkInventory)
-        Set-GridData $gridProcesses (Get-ProcessInventory)
-        Set-GridData $gridUsers (Get-UserInventory)
-        Set-GridData $gridStartup (Get-StartupInventory)
-        Set-GridData $gridServices (Get-ServiceInventory)
-        Set-GridData $gridDrivers (Get-DriverInventory)
-        $protection = Get-ProtectionSnapshot
-        Set-GridData $gridProtection @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
-        Update-Overview
-        $script:LastRefresh = Get-Date
-        $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Algumas consultas podem exigir administrador."
+        $data = @(& $Collector)
+        if ($script:CancelRefresh) { return $false }
+        Set-GridData $Grid $data
+        $statusLabel.Text = "Etapa $Index/$Total concluída — $($Name): $($data.Count) registro(s)."
+        [System.Windows.Forms.Application]::DoEvents()
+        return $true
     } catch {
-        $statusLabel.Text = "A coleta encontrou um erro: $($_.Exception.Message)"
-        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,"Erro na coleta","OK","Warning") | Out-Null
-    } finally {
-        $form.UseWaitCursor = $false
+        $script:RefreshFailures.Add("$($Name): $($_.Exception.Message)")
+        $statusLabel.Text = "Falha na etapa $Name. Mantendo os dados anteriores e continuando..."
+        [System.Windows.Forms.Application]::DoEvents()
+        return $true
     }
 }
 
+function Refresh-All {
+    if ($script:IsRefreshing) { return }
+    $script:IsRefreshing = $true
+    $script:CancelRefresh = $false
+    $script:ProcessSnapshot = $null
+    $script:ServiceSnapshot = $null
+    $script:RefreshItemCount = 0
+    $script:RefreshFailures = [System.Collections.Generic.List[string]]::new()
+    $form.UseWaitCursor = $true
+    $refreshAll.Enabled = $false
+    $adminButton.Enabled = $false
+    $copyTab.Enabled = $false
+    $script:cancelRefreshButton.Enabled = $true
+    try {
+        $stages = @(
+            [pscustomobject]@{ Name="Rede"; Grid=$gridNetwork; Collector={ Get-NetworkInventory } }
+            [pscustomobject]@{ Name="Processos"; Grid=$gridProcesses; Collector={ Get-ProcessInventory } }
+            [pscustomobject]@{ Name="Usuários"; Grid=$gridUsers; Collector={ Get-UserInventory } }
+            [pscustomobject]@{ Name="Inicialização"; Grid=$gridStartup; Collector={ Get-StartupInventory } }
+            [pscustomobject]@{ Name="Serviços"; Grid=$gridServices; Collector={ Get-ServiceInventory } }
+            [pscustomobject]@{ Name="Drivers"; Grid=$gridDrivers; Collector={ Get-DriverInventory } }
+            [pscustomobject]@{ Name="Proteção"; Grid=$gridProtection; Collector={
+                $protection = Get-ProtectionSnapshot
+                @($protection.PSObject.Properties | ForEach-Object { [pscustomobject]@{Verificação=$_.Name;Resultado=[string]$_.Value} })
+            } }
+        )
+
+        for ($i = 0; $i -lt $stages.Count; $i++) {
+            if ($script:CancelRefresh) { break }
+            $stage = $stages[$i]
+            $completed = Invoke-RefreshStage -Name $stage.Name -Index ($i + 1) -Total $stages.Count -Grid $stage.Grid -Collector $stage.Collector
+            if (-not $completed) { break }
+        }
+
+        if (-not $script:CancelRefresh) {
+            $statusLabel.Text = "Etapa final — Atualizando visão geral..."
+            [System.Windows.Forms.Application]::DoEvents()
+            try { Update-Overview } catch { $script:RefreshFailures.Add("Visão geral: $($_.Exception.Message)") }
+            $script:LastRefresh = Get-Date
+        }
+
+        if ($script:CancelRefresh) {
+            $statusLabel.Text = "Coleta cancelada. Etapas concluídas foram preservadas; a etapa interrompida manteve os dados anteriores."
+        } elseif ($script:RefreshFailures.Count -gt 0) {
+            $failedStages = @($script:RefreshFailures | ForEach-Object { ($_ -split ':', 2)[0] }) -join ', '
+            $statusLabel.Text = "Coleta finalizada com falha(s) em: $failedStages. Consulte novamente ou tente outra coleta."
+        } else {
+            $statusLabel.Text = "Atualizado em $($script:LastRefresh.ToString('dd/MM/yyyy HH:mm:ss')). Todas as etapas concluídas."
+        }
+    } finally {
+        $form.UseWaitCursor = $false
+        $refreshAll.Enabled = $true
+        $adminButton.Enabled = $true
+        $copyTab.Enabled = $true
+        $script:cancelRefreshButton.Enabled = $false
+        $script:IsRefreshing = $false
+        $script:CancelRefresh = $false
+    }
+}
+
+$script:cancelRefreshButton.Add_Click({
+    if ($script:IsRefreshing) {
+        $script:CancelRefresh = $true
+        $statusLabel.Text = "Cancelamento solicitado. A coleta será interrompida no próximo ponto seguro..."
+    }
+})
 $copyTab.Add_Click({
     if ($tabs.SelectedTab -eq $tabNetwork) {
         $script:NetworkCopyMenu = [System.Windows.Forms.ContextMenuStrip]::new()
