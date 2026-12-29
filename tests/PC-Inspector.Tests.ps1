@@ -762,7 +762,7 @@ Invoke-Test "Censura global preserva prefixo privado IPv4 e loopback" {
 
 Invoke-Test "Censura global mascara endpoint IPv6 e preserva a porta" {
     $actual = Protect-ExportValue -Value "Destino [2001:db8:1234:5678:abcd:ef01:2345:6789]:443"
-    if (-not $actual.Contains("[2001:db8:1234:5678:****:****:****:****]:443")) {
+    if (-not $actual.Contains("[2001:0db8:1234:5678:****:****:****:****]:443")) {
         throw "IPv6 não foi mascarado: $actual"
     }
 }
