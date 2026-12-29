@@ -69,6 +69,7 @@ $functionsToLoad = @(
     "Mask-NetworkEndpoint",
     "Mask-UserProfilePath",
     "Protect-ExportValue",
+    "Protect-ExportObject",
     "ConvertTo-SafeCsvValue",
     "ConvertTo-CsvField",
     "Write-ExportCsv",
@@ -737,6 +738,45 @@ Invoke-Test "Censura global mascara perfil pessoal e preserva o restante do cami
     $actual = Protect-ExportValue -Value $sample
     if ($actual.Contains($profile)) { throw "O perfil pessoal permaneceu exposto." }
     if (-not $actual.EndsWith("AppData\Local\Vendor\app.exe")) { throw "O restante do caminho técnico não foi preservado." }
+}
+
+Invoke-Test "Objeto de metadados é censurado antes da serialização JSON, inclusive em estruturas aninhadas" {
+    $oldUser = $env:USERNAME
+    try {
+        $env:USERNAME = "Jose"
+        $metadata = [ordered]@{
+            usuario = "Jose"
+            etapas = @([pscustomobject]@{ responsavel = "Jose"; registros = 3 })
+            arquivos = @([pscustomobject]@{ nome = "processos.csv"; tamanho_bytes = 123 })
+        }
+        $protected = Protect-ExportObject -InputObject $metadata
+        $json = $protected | ConvertTo-Json -Depth 6
+        if ($json -match '(?i)"usuario"\s*:\s*"Jose"') { throw "O nome do usuário permaneceu no JSON." }
+        if ($json -notmatch '(?i)"usuario"\s*:\s*"%USERNAME%"') { throw "O campo usuário não recebeu o marcador esperado." }
+        if ($json -notmatch '(?i)"responsavel"\s*:\s*"%USERNAME%"') { throw "A censura não percorreu objetos aninhados." }
+        if ($json -notmatch '"tamanho_bytes"\s*:\s*123') { throw "Um valor numérico foi alterado indevidamente." }
+    } finally {
+        $env:USERNAME = $oldUser
+    }
+}
+
+Invoke-Test "Censura preserva versão de driver com quatro grupos numéricos" {
+    $table = [System.Data.DataTable]::new()
+    [void]$table.Columns.Add("Versão", [string])
+    [void]$table.Columns.Add("Endereço remoto", [string])
+    $row = $table.NewRow()
+    $row["Versão"] = "2.3.4.5"
+    $row["Endereço remoto"] = "203.0.113.45:443"
+    [void]$table.Rows.Add($row)
+    $path = Join-Path ([System.IO.Path]::GetTempPath()) ("pc-inspector-version-" + [guid]::NewGuid().ToString("N") + ".csv")
+    try {
+        Write-ExportCsv -Table $table -Path $path -MaskSensitiveData $true
+        $content = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+        if (-not $content.Contains("2.3.4.5")) { throw "A versão do driver foi alterada pela máscara." }
+        if (-not $content.Contains("203.0.*.*:443")) { throw "O endereço IPv4 deixou de ser mascarado." }
+    } finally {
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Invoke-Test "Censura global mascara computador e usuário sem alterar nomes de fabricantes" {
