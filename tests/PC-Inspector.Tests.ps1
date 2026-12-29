@@ -65,6 +65,7 @@ $functionsToLoad = @(
     "Get-ProcessContext",
     "Get-NetworkAddressScope",
     "Mask-NetworkEndpoint",
+    "Protect-ExportValue",
     "ConvertFrom-PnpDeviceState",
     "Get-FileCacheKey",
     "Get-FileCacheKeyFromItem",
@@ -720,6 +721,58 @@ Invoke-Test "Rede e Serviços compartilham uma única consulta de serviços do W
     }
     if ($refresh.Extent.Text -notmatch '\$script:ServiceSnapshot\s*=\s*\$null') {
         throw "O snapshot de serviços não é renovado no início de cada coleta."
+    }
+}
+
+Invoke-Test "Censura global preserva caminhos técnicos e mascara perfil pessoal" {
+    $sample = "C:\Users\Inspector\AppData\Local\Vendor\app.exe"
+    $actual = Protect-ExportValue -Value $sample
+    if ($actual -match '(?i)\\Users\\Inspector') { throw "O perfil pessoal permaneceu exposto." }
+    if ($actual -notmatch 'AppData\\Local\\Vendor\\app\.exe
+Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
+Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
+
+if ($script:Failed -gt 0) {
+    exit 1
+}
+
+exit 0
+) { throw "O restante do caminho técnico não foi preservado." }
+}
+
+Invoke-Test "Censura global mascara nome do computador e usuário sem alterar fabricante" {
+    $oldComputer = $env:COMPUTERNAME
+    $oldUser = $env:USERNAME
+    try {
+        $env:COMPUTERNAME = "PC-TESTE"
+        $env:USERNAME = "ana"
+        $actual = Protect-ExportValue -Value "PC-TESTE\ana executa Vendor Ana Tools"
+        Assert-Equal "Identity masking" "%COMPUTERNAME%\%USERNAME% executa Vendor Ana Tools" $actual
+    } finally {
+        $env:COMPUTERNAME = $oldComputer
+        $env:USERNAME = $oldUser
+    }
+}
+
+Invoke-Test "Censura global mascara IPv4 público e preserva porta" {
+    $actual = Protect-ExportValue -Value "Conexão remota 203.0.113.45:443"
+    Assert-Equal "Public IPv4" "Conexão remota 203.0.*.*:443" $actual
+}
+
+Invoke-Test "Censura global preserva prefixo de IPv4 privado" {
+    $actual = Protect-ExportValue -Value "Destino 192.168.10.25"
+    Assert-Equal "Private IPv4" "Destino 192.168.10.*" $actual
+}
+
+Invoke-Test "Censura global preserva loopback IPv4" {
+    $actual = Protect-ExportValue -Value "Local 127.0.0.1"
+    Assert-Equal "Loopback IPv4" "Local 127.0.0.1" $actual
+}
+
+Invoke-Test "Censura global mascara IPv6 sem alterar texto técnico" {
+    $actual = Protect-ExportValue -Value "Destino 2001:db8:1234:5678:abcd:ef01:2345:6789"
+    if ($actual -notmatch '2001:db8:1234:5678:\*{4}:\*{4}:\*{4}:\*{4}') {
+        throw "O endereço IPv6 não foi mascarado conforme esperado: $actual"
     }
 }
 
