@@ -794,7 +794,7 @@ Invoke-Test "Menu de cópia oferece explicitamente as versões censurada e integ
 
 Invoke-Test "Censura global mascara zona de escopo de IPv6" {
     $actual = Protect-ExportValue -Value "Destino [fe80::1234%Ethernet0]:443"
-    if (-not $actual.Contains("[fe80:****:****:****:****%*]:443")) {
+    if (-not $actual.Contains("[fe80:0000:0000:0000:****:****:****:****%*]:443")) {
         throw "A zona de escopo IPv6 ou o endereço permaneceu exposto: $actual"
     }
 }
