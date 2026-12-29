@@ -1,0 +1,3 @@
+# Local diagnostic packages may contain personal and system information.
+# Keep them on disk; publish selected reports manually from the dedicated coletas branch.
+coletas-locais/
