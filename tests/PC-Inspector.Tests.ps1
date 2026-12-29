@@ -65,6 +65,7 @@ $functionsToLoad = @(
     "Get-ProcessContext",
     "Get-NetworkAddressScope",
     "Mask-NetworkEndpoint",
+    "Protect-ExportValue",
     "ConvertFrom-PnpDeviceState",
     "Get-FileCacheKey",
     "Get-FileCacheKeyFromItem",
@@ -723,6 +724,38 @@ Invoke-Test "Rede e Serviços compartilham uma única consulta de serviços do W
     }
 }
 
+Invoke-Test "Censura global mascara perfil pessoal e preserva o restante do caminho" {
+    $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+    if ([string]::IsNullOrWhiteSpace($profile)) { $profile = [string]$env:USERPROFILE }
+    if ([string]::IsNullOrWhiteSpace($profile)) { throw "Perfil de teste indisponível." }
+    $sample = $profile.TrimEnd("\") + "\AppData\Local\Vendor\app.exe"
+    $actual = Protect-ExportValue -Value $sample
+    if ($actual -like ("*" + $profile + "*")) { throw "O perfil pessoal permaneceu exposto." }
+    if ($actual -notlike "*AppData\Local\Vendor\app.exe") { throw "O restante do caminho técnico não foi preservado." }
+}
+
+Invoke-Test "Censura global mascara computador e usuário sem alterar nomes de fabricantes" {
+    $oldComputer = $env:COMPUTERNAME; $oldUser = $env:USERNAME
+    try {
+        $env:COMPUTERNAME = "PC-TESTE"; $env:USERNAME = "ana"
+        $actual = Protect-ExportValue -Value "PC-TESTE\ana executa Vendor Anaconda Tools"
+        Assert-Equal "Identity masking" "%COMPUTERNAME%\%USERNAME% executa Vendor Anaconda Tools" $actual
+    } finally { $env:COMPUTERNAME = $oldComputer; $env:USERNAME = $oldUser }
+}
+
+Invoke-Test "Censura global mascara IPv4 público e preserva a porta" {
+    Assert-Equal "Public IPv4" "Conexão 203.0.*.*:443" (Protect-ExportValue "Conexão 203.0.113.45:443")
+}
+
+Invoke-Test "Censura global preserva prefixo privado IPv4 e loopback" {
+    Assert-Equal "Private IPv4" "Destino 192.168.10.*" (Protect-ExportValue "Destino 192.168.10.25")
+    Assert-Equal "Loopback IPv4" "Local 127.0.0.1" (Protect-ExportValue "Local 127.0.0.1")
+}
+
+Invoke-Test "Censura global mascara endpoint IPv6 e preserva a porta" {
+    $actual = Protect-ExportValue "Destino [2001:db8:1234:5678:abcd:ef01:2345:6789]:443"
+    if ($actual -notlike "*[2001:db8:1234:5678:****:****:****:****]:443*") { throw "IPv6 não foi mascarado: $actual" }
+}
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
