@@ -792,6 +792,13 @@ Invoke-Test "Menu de cópia oferece explicitamente as versões censurada e integ
     }
 }
 
+Invoke-Test "Censura global mascara zona de escopo de IPv6" {
+    $actual = Protect-ExportValue -Value "Destino [fe80::1234%Ethernet0]:443"
+    if (-not $actual.Contains("[fe80:****:****:****:****%*]:443")) {
+        throw "A zona de escopo IPv6 ou o endereço permaneceu exposto: $actual"
+    }
+}
+
 Write-Host ""
 Write-Host ("Resultado: {0} aprovado(s), {1} falha(s)." -f $script:Passed, $script:Failed)
 Write-Host "O script principal foi apenas analisado e as funções puras foram carregadas; nenhuma coleta do Windows foi executada."
